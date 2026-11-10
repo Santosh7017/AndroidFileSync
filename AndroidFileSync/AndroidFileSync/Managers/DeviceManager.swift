@@ -34,6 +34,7 @@ class DeviceManager: ObservableObject {
     @Published private(set) var isRepairingStorage = false
     private var storageDiagnosticSerial: String?
     private var storageDiagnosticLog = StorageDiagnosticLog()
+    private var storageDiscoveryFailure: (serial: String, error: Error)?
     /// Storage stats keyed by path (internal / SD card)
     @Published var storageStats: [String: StorageInfo] = [:]
     /// True when there is an active file transfer — prevents false USB disconnects from ADB contention
@@ -1233,14 +1234,15 @@ class DeviceManager: ObservableObject {
     /// Uses `adb shell df -k <path>` — output is in 1K blocks.
     func fetchStorageInfo() async {
         let adbPath = ADBManager.getADBPath()
-        guard !adbPath.isEmpty else { return }
+        guard !adbPath.isEmpty, let serial = ADBManager.activeDeviceSerial else { return }
+        let storagePath = internalStoragePath
 
         // Flush filesystem buffers so df reports accurate values after deletes
         let _ = await Shell.runAsync(adbPath, args: ADBManager.deviceArgs(["shell", "sync"]))
 
         async let internalFetch = Shell.runAsync(
             adbPath,
-            args: ADBManager.deviceArgs(["shell", "df", "-k", internalStoragePath])
+            args: ADBManager.deviceArgs(["shell", "df", "-k", storagePath])
         )
         async let sdFetch: (Int32, String, String)? = {
             guard let sdPath = await self.sdCardPath else { return nil }
@@ -1249,11 +1251,12 @@ class DeviceManager: ObservableObject {
 
         let (_, internalOut, _) = await internalFetch
         let sdResult = await sdFetch
+        guard ADBManager.activeDeviceSerial == serial, internalStoragePath == storagePath else { return }
 
         var newStats: [String: StorageInfo] = [:]
 
-        if let info = parseDfOutput(internalOut) {
-            newStats[internalStoragePath] = info
+        if storageDiscoveryFailure?.serial != serial, let info = parseDfOutput(internalOut) {
+            newStats[storagePath] = info
             newStats["/storage/emulated/0"] = info // Device information views use this key.
         }
         if let (_, sdOut, _) = sdResult, let sdPath = sdCardPath,
@@ -1486,6 +1489,18 @@ class DeviceManager: ObservableObject {
                 userInfo: [NSLocalizedDescriptionKey: "No device connected"]
             )
         }
+
+        if AndroidStorageAccess.storageRoot(for: path) == path,
+           let serial = ADBManager.activeDeviceSerial {
+            if let failure = storageDiscoveryFailure, failure.serial == serial {
+                throw failure.error
+            }
+            // Recheck on root refresh: an Android restart can leave a previously
+            // selected mount as an empty directory. Never display it as storage.
+            try await AndroidStorageAccess(run: storageRunner(for: serial)).verifyMountedStorage(at: path)
+            try Task.checkCancellation()
+            guard ADBManager.activeDeviceSerial == serial else { throw CancellationError() }
+        }
         
         // Keep direct file I/O on the accessible mount even when MediaStore
         // returns canonical paths that the debugging shell cannot use.
@@ -1511,10 +1526,15 @@ class DeviceManager: ObservableObject {
             guard !Task.isCancelled, isConnected, ADBManager.activeDeviceSerial == serial else {
                 return "/storage/emulated/0"
             }
+            storageDiscoveryFailure = nil
             internalStoragePath = storage.path
             AppLogger.log("📂 [StorageAccess] Accessible storage: \(storage.path), Android user: \(storage.userID)")
         } catch {
             guard !Task.isCancelled, ADBManager.activeDeviceSerial == serial else { return "/storage/emulated/0" }
+            // Keep the discovery error: listing a default or staging directory
+            // must not turn failed storage discovery into "Folder is empty".
+            storageDiscoveryFailure = (serial, error)
+            storageStats = storageStats.filter { AndroidStorageAccess.storageRoot(for: $0.key) == nil }
             internalStoragePath = "/storage/emulated/0"
             AppLogger.log("📂 [StorageAccess] Storage discovery failed: \(error.localizedDescription)", level: .warning)
         }
@@ -1548,6 +1568,7 @@ class DeviceManager: ObservableObject {
         guard !Task.isCancelled, isConnected, ADBManager.activeDeviceSerial == serial else {
             throw CancellationError()
         }
+        storageDiscoveryFailure = nil
         internalStoragePath = storage.path
         AppLogger.log("📂 [StorageAccess] File access recovered at \(storage.path)")
         return storage.path
@@ -1559,21 +1580,31 @@ class DeviceManager: ObservableObject {
         let run = storageRunner(for: serial)
         let log = storageDiagnosticLog
         let storagePath = internalStoragePath
+        let user = await run("am get-current-user")
+        let userID = Int(user.output.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+        // Check every candidate even when discovery accepted an earlier path.
+        // Discard directory contents so the report contains no file names.
+        for path in AndroidStorageAccess.storagePaths(userID: max(0, userID)) {
+            guard !Task.isCancelled else { break }
+            _ = await run("test -d '\(path)' && ls -1a '\(path)' >/dev/null")
+            _ = await run("readlink -f '\(path)'")
+        }
         for command in ["getprop ro.product.model", "getprop ro.build.display.id", "getprop ro.build.version.sdk",
+                        "getprop sys.usb.config", "getprop sys.usb.state",
                         "getprop sys.boot_completed", "getprop sys.user.0.ce_available",
                         "getprop persist.sys.fuse", "getprop persist.sys.sdcardfs", "getprop ro.sys.sdcardfs",
                         "getenforce", "id", "am get-current-user",
                         "ls -ld /storage /storage/emulated /storage/emulated/0 /sdcard /storage/self/primary",
                         "ls -ld /mnt/runtime /mnt/runtime/write /mnt/runtime/full /mnt/runtime/read /mnt/runtime/default /mnt/user/0/primary /mnt/user/0/emulated/0",
-                        "stat -c '%a|%u|%g|%n' /storage/emulated/0 /mnt/runtime/write/emulated/0 /mnt/runtime/full/emulated/0 /mnt/runtime/read/emulated/0 /mnt/runtime/default/emulated/0",
-                        "awk '$5 ~ \"^/(storage|mnt/(runtime|user))(/|$)\" {print}' /proc/self/mountinfo",
+                        "stat -c '%a|%u|%g|%n' /storage/emulated/0 /mnt/user/0/emulated/0 /mnt/runtime/write/emulated/0 /mnt/runtime/full/emulated/0 /mnt/runtime/read/emulated/0 /mnt/runtime/default/emulated/0",
+                        AndroidStorageAccess.mountInfoCommand,
                         "appops get --uid com.android.shell MANAGE_EXTERNAL_STORAGE",
                         "appops get --uid com.android.shell LEGACY_STORAGE"] {
             guard !Task.isCancelled else { break }
             _ = await run(command)
         }
         let details = await log.report()
-        return "AndroidFileSync storage diagnostics\nStorage compatibility revision: 2\n\(AppCodeSigning.diagnosticDescription)\nStorage path: \(storagePath)\n\n\(details)\n"
+        return "AndroidFileSync storage diagnostics\nStorage compatibility revision: 3\n\(AppCodeSigning.diagnosticDescription)\nStorage path: \(storagePath)\n\n\(details)\n"
     }
     
     /// Queries default port 5037 to check if there is a physical USB device occupied by another server.

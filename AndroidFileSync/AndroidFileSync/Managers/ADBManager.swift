@@ -1105,11 +1105,15 @@ class ADBManager {
         let listCommand = "ls -1a '\(FileNameHelper.escapeForSingleQuotedShell(path))' 2>&1"
         AppLogger.log("⚙️ [listFiles] Executing command: ls -1a '\(path)' 2>&1")
         
-        // Shorter timeout for media paths — FUSE/Scoped Storage can block ls on Android 14+
-        let isMediaPath = path.contains("/DCIM") || path.contains("/Pictures") || path.contains("/Movies")
-        let lsTimeout: Double = isMediaPath ? 12.0 : 30.0
-        if isMediaPath {
-            AppLogger.log("⚙️ [listFiles] Media path detected — using \(Int(lsTimeout))s ls timeout (content:// fallback available)")
+        // Android can restrict Downloads as well as camera/media directories.
+        // Match complete components so similarly named folders keep normal listing behavior.
+        let components = path.split(separator: "/")
+        let isDownloadsPath = components.contains("Download")
+        let isMediaPath = components.contains("DCIM") || components.contains("Pictures") || components.contains("Movies")
+        let hasContentFallback = isMediaPath || isDownloadsPath
+        let lsTimeout: Double = hasContentFallback ? 12.0 : 30.0
+        if hasContentFallback {
+            AppLogger.log("⚙️ [listFiles] Indexed storage path detected — using \(Int(lsTimeout))s ls timeout (content:// fallback available)")
         }
         
         let (code, output, error) = await Shell.runAsyncWithTimeout(
@@ -1128,11 +1132,14 @@ class ADBManager {
         let lines = output.components(separatedBy: .newlines).filter { !$0.isEmpty }
         AppLogger.log("⚙️ [listFiles] Raw output lines count: \(lines.count)")
         
-        if code != 0 {
+        // Some firmware reports ls errors in stdout even with a successful exit.
+        // Keep those errors out of both the filename parser and the empty-folder UI.
+        let hasListingError = lines.contains { $0.hasPrefix("ls:") }
+            || AndroidStorageAccess.isPermissionDenied(error)
+        if code != 0 || hasListingError {
             AppLogger.log("❌ [listFiles] Command failed with code \(code)")
-            let isDCIMOnError = path.contains("/DCIM") || path.contains("/Pictures") || path.contains("/Movies")
-            if isDCIMOnError {
-                AppLogger.log("⚠️ [listFiles] Path contains DCIM/Pictures/Movies on error, attempting listMediaFiles content:// fallback...")
+            if hasContentFallback {
+                AppLogger.log("⚠️ [listFiles] Indexed storage listing failed, attempting listMediaFiles content:// fallback...")
                 let mediaFiles = await listMediaFiles(dcimPath: path, adbPath: adbPath, onPageLoaded: onPageLoaded)
                 if !mediaFiles.isEmpty {
                     let totalElapsed = Date().timeIntervalSince(totalStart)
@@ -1148,7 +1155,7 @@ class ADBManager {
             }
             throw NSError(
                 domain: "ADBError",
-                code: Int(code),
+                code: code == 0 ? 1 : Int(code),
                 userInfo: [NSLocalizedDescriptionKey: AndroidStorageAccess.commandError(
                     (code, output, error), fallback: "Failed to list files")]
             )
@@ -1158,7 +1165,7 @@ class ADBManager {
         output.enumerateLines { name, _ in
             let cleanName = name.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
             guard !cleanName.isEmpty && cleanName != "." && cleanName != ".." else { return }
-            guard !cleanName.hasPrefix("ls:") && !cleanName.contains("Permission denied") && !cleanName.contains("Operation not permitted") else {
+            guard !cleanName.hasPrefix("ls:") else {
                 // Safe to log: these lines contain only directory paths, not file names
                 AppLogger.log("⚠️ [listFiles] Permission error: \(cleanName)")
                 return
@@ -1175,8 +1182,15 @@ class ADBManager {
         }
         
         if fileNames.isEmpty {
+            // A successful but empty ls can be a filtered Android storage view.
+            // Check the all-files provider for downloads, including documents and archives.
+            // An empty folder needs no media scan or delayed retry.
+            if isDownloadsPath {
+                return await listMediaFiles(dcimPath: path, adbPath: adbPath,
+                    onPageLoaded: onPageLoaded, scanIfEmpty: false)
+            }
             AppLogger.log("⚠️ [listFiles] No files returned by ls. Checking if media fallback is appropriate...")
-            let isDCIM = path.contains("/DCIM") || path.contains("/Pictures") || path.contains("/Movies")
+            let isDCIM = isMediaPath
             if isDCIM {
                 // Classify the permission type for diagnostics
                 let permType: String
@@ -1623,10 +1637,11 @@ class ADBManager {
         AndroidStorageAccess.canonicalPath(path)
     }
     
-    /// Fallback for DCIM/Camera where direct `ls` may be blocked by Android FUSE/Scoped Storage.
+    /// Fallback for indexed storage folders where Android may block direct `ls`.
     /// Queries the Android MediaStore content provider with a WHERE clause to fetch only
     /// files in the target directory — fast even on devices with thousands of media files.
-    private static func listMediaFiles(dcimPath: String, adbPath: String, onPageLoaded: (([ADBFile]) -> Void)? = nil) async -> [ADBFile] {
+    private static func listMediaFiles(dcimPath: String, adbPath: String, onPageLoaded: (([ADBFile]) -> Void)? = nil,
+                                       scanIfEmpty: Bool = true) async -> [ADBFile] {
         let resolvedPath = resolvePhysicalPath(dcimPath)
         let normalizedPath = resolvedPath.hasSuffix("/") ? resolvedPath : resolvedPath + "/"
         AppLogger.log("⚙️ [listMediaFiles] Starting scan for: \(dcimPath) (Normalized: \(normalizedPath))", level: .info)
@@ -1711,7 +1726,7 @@ class ADBManager {
                     break
                 }
                 let paginatedWhere = "\(baseWhereClause) AND _id>\(lastId)"
-                let fileCmd = "content query --uri \"content://media/external/file?limit=\(pageSize)\" --projection _display_name:_id --where \"\(paginatedWhere)\" --sort \"_id ASC\""
+                let fileCmd = "content query --uri \"content://media/external/file?limit=\(pageSize)\" --projection _display_name:_id --where '\(FileNameHelper.escapeForSingleQuotedShell(paginatedWhere))' --sort \"_id ASC\""
                 let (fileCode, fileOutput, fileError) = await Shell.runAsyncWithTimeout(
                     adbPath,
                     args: deviceArgs(["shell", fileCmd]),
@@ -1808,7 +1823,7 @@ class ADBManager {
                         break
                     }
                     let paginatedWhere = "\(baseWhereClause) AND _id>\(lastId)"
-                    let cmd = "content query --uri \"\(uri)?limit=\(pageSize)\" --projection _display_name:_id --where \"\(paginatedWhere)\" --sort \"_id ASC\""
+                    let cmd = "content query --uri \"\(uri)?limit=\(pageSize)\" --projection _display_name:_id --where '\(FileNameHelper.escapeForSingleQuotedShell(paginatedWhere))' --sort \"_id ASC\""
                     let (code, output, error) = await Shell.runAsyncWithTimeout(
                         adbPath,
                         args: deviceArgs(["shell", cmd]),
@@ -1865,6 +1880,7 @@ class ADBManager {
         }
         
         if fileNames.isEmpty {
+            guard scanIfEmpty else { return [] }
             // All three strategies returned 0 files.
             // This can happen when files were pushed externally (e.g. adb push from terminal,
             // another app) and are physically on disk but not yet indexed in MediaStore.
@@ -1906,7 +1922,7 @@ class ADBManager {
                     break
                 }
                 let paginatedWhere = "\(retryBaseWhere) AND _id>\(retryLastId)"
-                let retryCmd = "content query --uri \"content://media/external/file?limit=\(retryPageSize)\" --projection _display_name:_id --where \"\(paginatedWhere)\" --sort \"_id ASC\""
+                let retryCmd = "content query --uri \"content://media/external/file?limit=\(retryPageSize)\" --projection _display_name:_id --where '\(FileNameHelper.escapeForSingleQuotedShell(paginatedWhere))' --sort \"_id ASC\""
                 let (retryCode, retryOut, _) = await Shell.runAsyncWithTimeout(
                     adbPath, args: deviceArgs(["shell", retryCmd]), timeoutSeconds: 15.0
                 )

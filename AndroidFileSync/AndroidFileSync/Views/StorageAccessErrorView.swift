@@ -5,6 +5,7 @@ struct StorageAccessErrorView: View {
     let canRepair: Bool
     let isRepairing: Bool
     let isLoading: Bool
+    let isSavingDiagnostics: Bool
     let onRepair: () -> Void
     let onRetry: () -> Void
     let onSaveDiagnostics: () -> Void
@@ -41,9 +42,9 @@ struct StorageAccessErrorView: View {
                     .buttonStyle(.bordered)
             }
             .disabled(isRepairing || isLoading)
-            Button("Save diagnostics…", action: onSaveDiagnostics)
+            Button(isSavingDiagnostics ? "Collecting diagnostics…" : "Save diagnostics…", action: onSaveDiagnostics)
                 .buttonStyle(.link)
-                .disabled(isRepairing || isLoading)
+                .disabled(isRepairing || isLoading || isSavingDiagnostics)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

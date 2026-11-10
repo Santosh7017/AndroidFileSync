@@ -8,6 +8,8 @@ import AppKit
 
 struct ReportIssuePopoverView: View {
     @ObservedObject var diagnosticsControl: DiagnosticsControl
+    var isSavingStorageDiagnostics = false
+    var onSaveStorageDiagnostics: (() -> Void)? = nil
 
     private let githubIssueURL = URL(string: "https://github.com/Santosh7017/AndroidFileSync/issues/new")!
 
@@ -23,6 +25,31 @@ struct ReportIssuePopoverView: View {
             }
 
             Divider()
+
+            // Storage reports remain available even when an empty listing hides
+            // the file-access error screen or general logging is disabled.
+            if let onSaveStorageDiagnostics {
+                Button(action: onSaveStorageDiagnostics) {
+                    HStack(spacing: 8) {
+                        if isSavingStorageDiagnostics {
+                            ProgressView().controlSize(.small)
+                        }
+                        Label(isSavingStorageDiagnostics ? "Collecting storage diagnostics…" : "Save storage diagnostics…",
+                              systemImage: "square.and.arrow.down")
+                            .font(.subheadline)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundColor(.accentColor)
+                .disabled(isSavingStorageDiagnostics)
+
+                Text("Save a report to help us troubleshoot missing files or blocked storage access.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Divider()
+            }
 
             // Logging toggle
             Toggle(isOn: Binding(

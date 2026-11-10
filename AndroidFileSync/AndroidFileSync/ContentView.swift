@@ -34,6 +34,7 @@ struct ContentView: View {
     @State private var isLoading = false
     @State private var fileLoadError: String?
     @State private var storageRepairAvailable = false
+    @State private var isSavingStorageDiagnostics = false
     @State private var loadTask: Task<Void, Never>? = nil
     @State private var folderSizes: [String: UInt64] = [:]
     /// Buffer for collecting folder sizes off the main render cycle.
@@ -971,6 +972,7 @@ struct ContentView: View {
                                 canRepair: storageRepairAvailable,
                                 isRepairing: deviceManager.isRepairingStorage,
                                 isLoading: isLoading,
+                                isSavingDiagnostics: isSavingStorageDiagnostics,
                                 onRepair: repairStorageAccess,
                                 onRetry: retryFileAccess,
                                 onSaveDiagnostics: saveStorageDiagnostics)
@@ -1146,7 +1148,9 @@ struct ContentView: View {
                     }
                     .help("Report an issue")
                     .popover(isPresented: $showReportIssuePopover, arrowEdge: .bottom) {
-                        ReportIssuePopoverView(diagnosticsControl: diagnosticsControl)
+                        ReportIssuePopoverView(diagnosticsControl: diagnosticsControl,
+                            isSavingStorageDiagnostics: isSavingStorageDiagnostics,
+                            onSaveStorageDiagnostics: saveStorageDiagnostics)
                     }
 
                 }
@@ -1460,13 +1464,17 @@ struct ContentView: View {
     }
 
     private func saveStorageDiagnostics() {
+        guard !isSavingStorageDiagnostics else { return }
+        isSavingStorageDiagnostics = true
+        showReportIssuePopover = false
         Task {
-            let report = await deviceManager.storageDiagnosticReport()
+            defer { isSavingStorageDiagnostics = false }
             let panel = NSSavePanel()
             panel.title = "Save storage diagnostics"
             panel.nameFieldStringValue = "AndroidFileSync-storage-diagnostics.txt"
             panel.allowedContentTypes = [.plainText]
             guard panel.runModal() == .OK, let url = panel.url else { return }
+            let report = await deviceManager.storageDiagnosticReport()
             do { try report.write(to: url, atomically: true, encoding: .utf8) }
             catch { presentFileOperationError(error) }
         }
@@ -1533,9 +1541,13 @@ struct ContentView: View {
                 guard !Task.isCancelled, self.currentPath == pathSnapshot,
                       ADBManager.activeDeviceSerial == serialSnapshot else { return }
                 storageRepairAvailable = AndroidStorageAccess.isPermissionDenied(error.localizedDescription)
-                fileLoadError = storageRepairAvailable
-                    ? AndroidStorageAccess.Failure.permissionDenied.localizedDescription
-                    : "Couldn't open this folder. Unlock your device and try again."
+                if let storageFailure = error as? AndroidStorageAccess.Failure {
+                    fileLoadError = storageFailure.localizedDescription
+                } else {
+                    fileLoadError = storageRepairAvailable
+                        ? AndroidStorageAccess.Failure.permissionDenied.localizedDescription
+                        : "Couldn't open this folder. Unlock your device and try again."
+                }
                 files = []
                 selectedFiles.removeAll()
                 directoryCache.removeValue(forKey: pathSnapshot)

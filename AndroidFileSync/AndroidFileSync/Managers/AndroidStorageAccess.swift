@@ -37,6 +37,53 @@ nonisolated struct AndroidStorageAccess {
 
     let run: Runner
 
+    static let mountInfoCommand = "awk '$5 ~ \"^/(storage|mnt/(runtime|user))(/|$)\" {print}' /proc/self/mountinfo"
+
+    /// A readable directory can be a bare mount point rather than device storage.
+    /// Match the deepest mount so a tmpfs directory cannot inherit a parent's
+    /// storage identity. Empty, genuinely mounted volumes remain valid.
+    static func hasMountedStorage(at path: String, mountInfo: String) -> Bool {
+        var deepest: (path: String, fileSystem: String)?
+        for line in mountInfo.split(separator: "\n") {
+            let fields = line.split(whereSeparator: { $0.isWhitespace })
+            guard let separator = fields.firstIndex(of: "-"), separator >= 6,
+                  separator + 3 < fields.count else { continue }
+            let mountPath = String(fields[4])
+                .replacingOccurrences(of: "\\040", with: " ")
+                .replacingOccurrences(of: "\\011", with: "\t")
+                .replacingOccurrences(of: "\\012", with: "\n")
+                .replacingOccurrences(of: "\\134", with: "\\")
+            guard path == mountPath || path.hasPrefix(mountPath + "/"),
+                  mountPath.count > (deepest?.path.count ?? 0) else { continue }
+            deepest = (mountPath, String(fields[separator + 1]))
+        }
+        guard let fileSystem = deepest?.fileSystem else { return false }
+        // Android's emulated views use FUSE/sdcardfs; some firmware bind-mounts
+        // the backing ext4/f2fs volume. tmpfs/rootfs are only staging directories.
+        return ["fuse", "fuseblk", "sdcardfs", "esdfs", "ext4", "f2fs", "vfat", "exfat"].contains(fileSystem)
+            || fileSystem.hasPrefix("fuse.")
+    }
+
+    func verifyMountedStorage(at path: String, mountInfo: String? = nil) async throws {
+        // Only generated internal-storage roots may enter this shell command.
+        guard Self.storageRoot(for: path) == path else { throw Failure.unavailable }
+        try Task.checkCancellation()
+        let target = await run("readlink -f '\(path)'")
+        try Task.checkCancellation()
+        guard target.code == 0 else { throw Failure.unavailable }
+        let resolvedPath = target.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard resolvedPath.hasPrefix("/") else { throw Failure.unavailable }
+        let info: String
+        if let mountInfo { info = mountInfo }
+        else {
+            let mounts = await run(Self.mountInfoCommand)
+            try Task.checkCancellation()
+            guard mounts.code == 0 else { throw Failure.unavailable }
+            info = mounts.output
+        }
+        guard Self.hasMountedStorage(at: resolvedPath, mountInfo: info) else { throw Failure.unavailable }
+    }
+
     // Android 11 vold exposes separate sdcardfs permission views. The public
     // aliases can all reach the same denied mount on older Retroid firmware.
     // https://android.googlesource.com/platform/system/vold/+/refs/heads/android11-release/model/EmulatedVolume.cpp
@@ -117,6 +164,7 @@ nonisolated struct AndroidStorageAccess {
         }
         let candidates = Self.storagePaths(userID: userID)
         var denied = false
+        var mountInfo: String?
         for path in candidates {
             try Task.checkCancellation()
             // Discard names: only access errors belong in the diagnostic report.
@@ -125,6 +173,15 @@ nonisolated struct AndroidStorageAccess {
             let result = await run("test -d '\(path)' && ls -1a '\(path)' >/dev/null")
             try Task.checkCancellation()
             if result.code == 0 {
+                if mountInfo == nil {
+                    let mounts = await run(Self.mountInfoCommand)
+                    try Task.checkCancellation()
+                    guard mounts.code == 0 else { throw Failure.unavailable }
+                    mountInfo = mounts.output
+                }
+                do { try await verifyMountedStorage(at: path, mountInfo: mountInfo) }
+                catch is CancellationError { throw CancellationError() }
+                catch { continue }
                 let storage = Storage(path: path, userID: userID)
                 if !verifyWrites { return storage }
                 do {

@@ -14,11 +14,15 @@ private actor DeviceFixture {
     var serviceFailuresRemaining = 0
     var readinessWaits = 0
     var nonDirectoryPaths: Set<String> = []
+    var mountedPaths: Set<String> = []
+    var mountInfoFailure = false
+    var targets: [String: String] = [:]
 
     func configure(readable: Set<String> = [], writable: Set<String> = [], operation: String? = nil,
                    user: Int = 0, sdk: Int = 30, cancel: Bool = false, unknown: Bool = false,
                    firmware: String = "test_firmware", serviceFailures: Int = 0,
-                   nonDirectories: Set<String> = []) {
+                   nonDirectories: Set<String> = [], mounted: Set<String>? = nil,
+                   mountInfoFailure: Bool = false, targets: [String: String] = [:]) {
         readablePaths = readable
         writablePaths = writable
         workingOperation = operation
@@ -29,6 +33,17 @@ private actor DeviceFixture {
         self.firmware = firmware
         serviceFailuresRemaining = serviceFailures
         nonDirectoryPaths = nonDirectories
+        mountedPaths = mounted ?? readable
+        self.mountInfoFailure = mountInfoFailure
+        self.targets = targets
+    }
+
+    private func target(for path: String) -> String {
+        if let target = targets[path] { return target }
+        if ["/sdcard", "/storage/self/primary", "/mnt/sdcard"].contains(path) {
+            return "/storage/emulated/\(userID)"
+        }
+        return path
     }
 
     func command(_ command: String) -> AndroidStorageAccess.Result {
@@ -43,6 +58,21 @@ private actor DeviceFixture {
         if command == "getprop ro.build.version.sdk" { return (0, "\(sdk)\n", "") }
         if command == "getprop ro.build.display.id" { return (0, firmware + "\n", "") }
         let fixed = workingOperation.map { modes[$0] == "allow" } ?? false
+        if command == AndroidStorageAccess.mountInfoCommand {
+            if mountInfoFailure { return (1, "", "mountinfo: Permission denied") }
+            let mounted = fixed ? mountedPaths.union(["/storage/emulated/\(userID)"]) : mountedPaths
+            let records = mounted.sorted().enumerated().map { index, path in
+                "\(100 + index) 20 0:100 / \(target(for: path)) rw,nosuid shared:10 master:5 - fuse /dev/fuse rw\n"
+            }
+            return (0, "20 1 0:20 / /mnt/user rw - tmpfs tmpfs rw\n"
+                    + "21 1 0:21 / /mnt/runtime rw - tmpfs tmpfs rw\n"
+                    + "22 1 0:22 / /storage rw - tmpfs tmpfs rw\n"
+                    + records.joined(), "")
+        }
+        if command.hasPrefix("readlink -f '") {
+            let path = String(command.dropFirst("readlink -f '".count).prefix { $0 != "'" })
+            return (0, target(for: path) + "\n", "")
+        }
         if command.hasPrefix("test -d '") {
             let path = String(command.dropFirst("test -d '".count).prefix { $0 != "'" })
             if nonDirectoryPaths.contains(path) { return (1, "", "") }
@@ -167,8 +197,7 @@ struct AndroidStorageAccessTests {
                 "Support unset AppOps")
         require(AndroidStorageAccess.appOpMode("LEGACY_STORAGE: foreground; time=+3s", operation: "LEGACY_STORAGE") == "foreground",
                 "Preserve explicit modes")
-        // Reproduce the new Retroid report: the public aliases remain denied
-        // even after AppOps changes, but a separate sdcardfs view may work.
+        // A genuinely mounted runtime view can work on compatible firmware.
         let retroidFirmware = "RP3_V1.0.0.75_20230110_190901_user"
         let runtimeWrite = "/mnt/runtime/write/emulated/0"
         let runtimeFull = "/mnt/runtime/full/emulated/0"
@@ -213,6 +242,56 @@ struct AndroidStorageAccessTests {
         require(try await access(dangling).resolve().path == runtimeWrite,
                 "A command-line symlink that ls can print is not a usable directory")
 
+        // November 9 Retroid report: this directory is readable but ls yields
+        // only '.' and '..'. Model an unmounted staging directory, including
+        // successful writes, so mktemp alone cannot falsely report recovery.
+        let userMount = "/mnt/user/0/emulated/0"
+        let retroidStub = DeviceFixture()
+        await retroidStub.configure(readable: [userMount], writable: [userMount], firmware: retroidFirmware, mounted: [])
+        do { _ = try await access(retroidStub).resolve(); fatalError("Do not select the unmounted Retroid directory") }
+        catch AndroidStorageAccess.Failure.permissionDenied { }
+        do { _ = try await access(retroidStub).repair(); fatalError("Writable staging directories are not a storage fix") }
+        catch AndroidStorageAccess.Failure.firmwareRestricted { }
+        require(await retroidStub.snapshot().0.allSatisfy { !$0.hasPrefix("afs_probe=") && !$0.hasPrefix("appops set") },
+                "Do not write to staging directories or repeat ineffective Retroid permission changes")
+
+        let emptyMounted = DeviceFixture()
+        await emptyMounted.configure(readable: [userMount], writable: [userMount])
+        require(try await access(emptyMounted).repair().path == userMount,
+                "An empty but mounted FUSE volume must still be usable")
+        await emptyMounted.configure(readable: [userMount], mounted: [])
+        do { try await access(emptyMounted).verifyMountedStorage(at: userMount); fatalError("Reject a mount lost after discovery") }
+        catch AndroidStorageAccess.Failure.unavailable { }
+
+        let missingMountInfo = DeviceFixture()
+        await missingMountInfo.configure(readable: ["/storage/emulated/0"], mountInfoFailure: true)
+        do { _ = try await access(missingMountInfo).repair(); fatalError("Missing mount metadata must not claim recovery") }
+        catch AndroidStorageAccess.Failure.unavailable { }
+        require(await missingMountInfo.snapshot().0.allSatisfy { !$0.hasPrefix("appops set") },
+                "A diagnostic access failure does not justify changing storage permissions")
+
+        let redirectedAlias = DeviceFixture()
+        await redirectedAlias.configure(readable: ["/sdcard"], targets: ["/sdcard": "/mnt/user/0/emulated/0"])
+        require(try await access(redirectedAlias).resolve().path == "/sdcard", "Resolve symlinks before matching storage mounts")
+
+        let parentFuse = "100 20 0:100 / /mnt/user/0/emulated rw shared:10 - fuse /dev/fuse rw\n"
+        require(AndroidStorageAccess.hasMountedStorage(at: userMount, mountInfo: parentFuse),
+                "A FUSE volume commonly mounts at the parent of the user directory")
+        let nestedStub = parentFuse + "101 100 0:101 / /mnt/user/0/emulated/0 rw - tmpfs tmpfs rw\n"
+        require(!AndroidStorageAccess.hasMountedStorage(at: userMount, mountInfo: nestedStub),
+                "The deepest tmpfs mount overrides a parent's FUSE storage identity")
+        let siblingFuse = "100 20 0:100 / /mnt/user/0/emulated/01 rw - fuse /dev/fuse rw\n"
+        require(!AndroidStorageAccess.hasMountedStorage(at: userMount, mountInfo: siblingFuse),
+                "Match complete mount path components")
+        require(!AndroidStorageAccess.hasMountedStorage(at: userMount, mountInfo: "truncated mount output"),
+                "Malformed mount metadata cannot establish usable storage")
+        let backingVolume = "100 20 179:0 /media/0 /storage/emulated/0 rw - ext4 /dev/block/dm-0 rw\n"
+        require(AndroidStorageAccess.hasMountedStorage(at: "/storage/emulated/0", mountInfo: backingVolume),
+                "Support firmware that bind-mounts a real backing volume")
+        let sdcardfs = "100 20 0:100 / /mnt/runtime/write/emulated rw - sdcardfs /data/media rw\n"
+        require(AndroidStorageAccess.hasMountedStorage(at: runtimeWrite, mountInfo: sdcardfs),
+                "Support Android 11 sdcardfs permission views")
+
         let pathCases = [
             (runtimeWrite + "/DCIM/photo.jpg", "/storage/emulated/0/DCIM/photo.jpg"),
             (runtimeFull + "/Download", "/storage/emulated/0/Download"),
@@ -231,6 +310,6 @@ struct AndroidStorageAccessTests {
                 "Do not rewrite similarly named directories")
         require(AndroidStorageAccess.path("/storage/1234-ABCD/file", through: runtimeWrite) == "/storage/1234-ABCD/file",
                 "Do not redirect SD-card I/O to internal storage")
-        print("Passed 22 storage-access scenarios.")
+        print("Passed storage-access regression tests, including mounted, unmounted, and lost Retroid storage views.")
     }
 }
