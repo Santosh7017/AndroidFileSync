@@ -22,18 +22,22 @@ struct AndroidFileSyncApp: App {
     @StateObject private var deviceManager = DeviceManager()
     @StateObject private var downloadManager = DownloadManager()
     @StateObject private var uploadManager = UploadManager()
+    @StateObject private var quickShareManager = QuickShareManager()
     
     var body: some Scene {
         WindowGroup {
             ContentView(
                 deviceManager: deviceManager,
                 downloadManager: downloadManager,
-                uploadManager: uploadManager
+                uploadManager: uploadManager,
+                quickShareManager: quickShareManager
             )
             .onAppear {
                 appDelegate.deviceManager = deviceManager
                 appDelegate.downloadManager = downloadManager
                 appDelegate.uploadManager = uploadManager
+                appDelegate.quickShareManager = quickShareManager
+                quickShareManager.startIfNeeded()
             }
         }
         .defaultSize(width: 1050, height: 660)
@@ -55,6 +59,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     weak var deviceManager: DeviceManager?
     weak var downloadManager: DownloadManager?
     weak var uploadManager: UploadManager?
+    weak var quickShareManager: QuickShareManager?
     
     func applicationDidFinishLaunching(_ notification: Notification) {
         let bundleID = Bundle.main.bundleIdentifier ?? "com.santosh.AndroidFileSync1"
@@ -148,6 +153,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         WirelessDiscovery.shared.stop()
         downloadManager?.cancelAllDownloads()
         uploadManager?.cancelAllUploads()
+        quickShareManager?.shutdownForTermination()
 
         let timer = Timer(timeInterval: 4.0, repeats: false) { [weak self, weak application] _ in
             MainActor.assumeIsolated {

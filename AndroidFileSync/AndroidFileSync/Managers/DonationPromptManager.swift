@@ -2,13 +2,13 @@ import Foundation
 import AppKit
 internal import Combine
 
-/// Manages a gentle, non-intrusive donation prompt for PayPal.
+/// Manages a gentle, non-intrusive community support prompt for GitHub Sponsors and PayPal.
 ///
 /// Rules:
 /// - Waits until the user has used the app for at least 5 sessions AND 7 days.
 /// - After first eligible trigger, waits 90 seconds of active use before showing.
 /// - If snoozed ("Not Now"), waits 14 days before asking again.
-/// - Once the user clicks "Donate" (or "Already Donated"), it is marked done and never shown again.
+/// - Once the user chooses GitHub Sponsors or PayPal, it is marked done and never shown again.
 @MainActor
 final class DonationPromptManager: ObservableObject {
     static let shared = DonationPromptManager()
@@ -24,13 +24,13 @@ final class DonationPromptManager: ObservableObject {
 
     // MARK: - Configuration
 
+    let githubSponsorsURL = URL(string: "https://github.com/sponsors/Santosh7017")!
     let paypalURL = URL(string: "https://paypal.me/santosh7017")!
 
     /// Minimum number of app-launch sessions before eligibility.
     private let minimumSessionCount = 5
     /// Minimum days since first use before eligibility.
     private let minimumDaysSinceFirstUse = 7
-    /// Delay (seconds) after eligibility check before actually showing the prompt.
     private let promptDelay: TimeInterval = 90
     /// Minimum interval between prompts when snoozed (14 days).
     private let snoozeInterval: TimeInterval = 14 * 24 * 60 * 60
@@ -49,17 +49,35 @@ final class DonationPromptManager: ObservableObject {
 
     // MARK: - Actions
 
-    /// User clicked "Donate" — open PayPal and mark done forever.
+    /// User clicked "Sponsor on GitHub" — open GitHub Sponsors and mark done forever.
+    func openGitHubSponsorsAndMarkDone() {
+        openSupportURLAndMarkDone(githubSponsorsURL)
+    }
+
+    /// User clicked "Support via PayPal" — open PayPal and mark done forever.
     func openPayPalAndMarkDone() {
+        openSupportURLAndMarkDone(paypalURL)
+    }
+
+    private func openSupportURLAndMarkDone(_ url: URL) {
         UserDefaults.standard.set(true, forKey: completedKey)
         shouldShowPrompt = false
-        NSWorkspace.shared.open(paypalURL)
+        NSWorkspace.shared.open(url)
     }
 
     /// User clicked "Not Now" — snooze for 14 days.
     func snooze() {
         UserDefaults.standard.set(Date(), forKey: lastPromptDateKey)
         shouldShowPrompt = false
+    }
+
+    /// Called by SupportPromptManager when the user sponsors from the star prompt,
+    /// so the donation prompt never fires for someone who already engaged.
+    func markCompletedExternally() {
+        UserDefaults.standard.set(true, forKey: completedKey)
+        shouldShowPrompt = false
+        scheduledPromptTask?.cancel()
+        scheduledPromptTask = nil
     }
 
     // MARK: - Eligibility

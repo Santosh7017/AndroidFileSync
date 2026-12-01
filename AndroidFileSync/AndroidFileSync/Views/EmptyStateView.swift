@@ -30,6 +30,7 @@ struct EmptyStateView: View {
     var isUSBOccupied = false
     var isClaimingUSB = false
     var onClaimUSB: (() -> Void)? = nil
+    var onOpenQuickShare: (() -> Void)? = nil
     var diagnosticsControl: DiagnosticsControl? = nil
 
     @State private var showSetupHelp = false
@@ -53,6 +54,10 @@ struct EmptyStateView: View {
                         wirelessCard
                     }
                     .fixedSize(horizontal: false, vertical: true)
+
+                    if let onOpenQuickShare {
+                        quickSharePromoBanner(action: onOpenQuickShare)
+                    }
 
                     setupHelp
                     footer
@@ -384,6 +389,29 @@ struct EmptyStateView: View {
             .shadow(color: .black.opacity(0.025), radius: 10, y: 3)
             .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    private func quickSharePromoBanner(action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "dot.radiowaves.left.and.right")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(.teal)
+                .frame(width: 36, height: 36)
+                .background(Color.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Just sending or receiving files? Use Quick Share")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Works over Wi-Fi LAN without enabling USB or Wireless debugging.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Open Quick Share", action: action)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+        .padding(14)
+        .background(cardBackground)
     }
 
     private func cardHeader(title: String, subtitle: String, icon: String, tint: Color, badge: String) -> some View {
