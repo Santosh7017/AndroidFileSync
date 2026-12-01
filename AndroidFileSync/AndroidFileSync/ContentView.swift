@@ -12,11 +12,15 @@ import SwiftUI
 internal import Combine
 import UniformTypeIdentifiers
 import AppKit
+import QuickShareCore
 
 struct ContentView: View {
     @ObservedObject var deviceManager: DeviceManager
     var downloadManager: DownloadManager
     var uploadManager: UploadManager
+    @ObservedObject var quickShareManager: QuickShareManager
+
+    @State private var topDestination: AppDestination = .files
     
     @State private var activeDownloadsCount = 0
     @State private var activeUploadsCount = 0
@@ -499,6 +503,30 @@ struct ContentView: View {
             }) { file in
                 FileInfoView(file: file, info: fileInfoData, isLoading: isLoadingFileInfo)
             }
+            .sheet(item: Binding(
+                get: { quickShareManager.activeConsentRequest },
+                set: { _ in }
+            )) { request in
+                QuickShareConsentView(
+                    request: request,
+                    destinationName: quickShareManager.settings.saveDirectoryDisplayName,
+                    onAccept: {
+                        quickShareManager.respondToConsent(
+                            sessionID: request.sessionID,
+                            token: request.consentToken,
+                            accepted: true
+                        )
+                    },
+                    onDecline: {
+                        quickShareManager.respondToConsent(
+                            sessionID: request.sessionID,
+                            token: request.consentToken,
+                            accepted: false
+                        )
+                    }
+                )
+                .interactiveDismissDisabled(true)
+            }
     }
 
     // Level 2: alert modifiers
@@ -537,28 +565,34 @@ struct ContentView: View {
             } message: {
                 Text(pasteConflictMessage)
             }
-            .alert("Is AndroidFileSync helping you?", isPresented: $supportPromptManager.shouldShowPrompt) {
-                Button("Star on GitHub") {
-                    supportPromptManager.openGitHubAndMarkDone()
+            .overlay {
+                // ── Community feedback prompt (dismiss on outside click) ──
+                if supportPromptManager.shouldShowPrompt {
+                    CommunityPromptOverlay(
+                        title: "Enjoying AndroidFileSync?",
+                        message: "Stars help others discover the project.\nFeedback makes it better for everyone.",
+                        buttons: [
+                            .init(label: "⭐ Star on GitHub", action: { supportPromptManager.openGitHubAndMarkDone() }),
+                            .init(label: "💬 Send Feedback", action: { supportPromptManager.openFeedbackAndSnooze() }),
+                        ],
+                        onDismiss: { supportPromptManager.snooze() }
+                    )
                 }
-                Button("Send Feedback") {
-                    supportPromptManager.openFeedbackAndSnooze()
-                }
-                Button("Not Now", role: .cancel) {
-                    supportPromptManager.snooze()
-                }
-            } message: {
-                Text("If the app saved you time, a GitHub star helps other users find it. If something can be better, feedback is welcome too.")
             }
-            .alert("Support AndroidFileSync ❤️", isPresented: $donationPromptManager.shouldShowPrompt) {
-                Button("Donate via PayPal") {
-                    donationPromptManager.openPayPalAndMarkDone()
+            .overlay {
+                // ── Sponsor / support prompt (dismiss on outside click) ──
+                // Only show when the community prompt isn't visible (one at a time)
+                if donationPromptManager.shouldShowPrompt && !supportPromptManager.shouldShowPrompt {
+                    CommunityPromptOverlay(
+                        title: "Support AndroidFileSync",
+                        message: "This app is free, open source.\nA small sponsorship keeps updates coming.",
+                        buttons: [
+                            .init(label: "❤️ Sponsor on GitHub", action: { donationPromptManager.openGitHubSponsorsAndMarkDone() }),
+                            .init(label: "Support via PayPal", action: { donationPromptManager.openPayPalAndMarkDone() }),
+                        ],
+                        onDismiss: { donationPromptManager.snooze() }
+                    )
                 }
-                Button("Not Now", role: .cancel) {
-                    donationPromptManager.snooze()
-                }
-            } message: {
-                Text("If AndroidFileSync has been useful, consider a small donation to help keep it free and actively maintained. Thank you!")
             }
             .alert("Result", isPresented: $showGlobalResultAlert) {
                 Button("OK", role: .cancel) {
@@ -718,77 +752,127 @@ struct ContentView: View {
 
     }
 
+    private var isDeviceActiveForNavigation: Bool {
+        deviceManager.isConnected || deviceManager.connectionHealthMonitor.isReconnecting
+    }
+
+    private var isFileBrowserActive: Bool {
+        topDestination == .files && activeAppFilter == nil && deviceManager.isConnected
+    }
+
     // Level 3: layout + input modifiers
     private var layoutContent: some View {
         VStack(spacing: 0) {
-            // Show connected content OR the reconnection banner while reconnecting
-            if deviceManager.isConnected || deviceManager.connectionHealthMonitor.isReconnecting {
-                connectedContent
-                
-                // Reconnection banner — shown when health monitor detects wireless disconnect
-                if deviceManager.connectionHealthMonitor.isReconnecting {
-                    reconnectionBanner
-                }
-            } else {
-                EmptyStateView(
-                    isDetecting: deviceManager.isDetecting,
-                    isCheckingDevices: deviceManager.isDetectionInProgress,
-                    isSearchingWireless: deviceManager.isWirelessReconnectHuntActive,
-                    scanStartedAt: deviceManager.connectionScanStartedAt,
-                    scanTimeout: deviceManager.connectionScanTimeout,
-                    scanTimedOut: deviceManager.connectionScanTimedOut,
-                    lastCheckedAt: deviceManager.lastDetectionDate,
-                    recognizedWirelessDevices: deviceManager.recognizedWirelessDevices,
-                    isRefreshingRecognizedDevices: deviceManager.isRefreshingRecognizedDevices,
-                    lastRecognizedRefreshDate: deviceManager.lastRecognizedRefreshDate,
-                    recognizedRefreshError: deviceManager.recognizedRefreshError,
-                    connectingWirelessSerials: deviceManager.connectingWirelessSerials,
-                    recognizedConnectionErrors: deviceManager.recognizedConnectionErrors,
-                    userDisconnected: deviceManager.userDisconnected,
-                    unavailableDevice: deviceManager.availableDevices.first { $0.status != "device" },
-                    onRetry: {
-                        Task { await deviceManager.retryDeviceDetection() }
-                    },
-                    onConnectWiFi: { tab in
-                        wirelessDestination = tab
-                    },
-                    onRefreshRecognizedDevices: {
-                        Task { await deviceManager.refreshRecognizedWirelessDevices() }
-                    },
-                    onConnectRecognizedDevice: { serial in
-                        Task { await deviceManager.connectRecognizedWirelessDevice(serial: serial) }
-                    },
-                    onRemoveRecognizedDevice: { serial in
-                        deviceManager.removeRecognizedWirelessDevice(serial: serial)
-                    },
-                    isUSBOccupied: isUSBOccupied,
-                    isClaimingUSB: isClaimingUSB,
-                    onClaimUSB: {
-                        isClaimingUSB = true
-                        Task {
-                            _ = await ADBManager.recoverPrivateUSBTransportIfNeeded(forceRestart: true)
-                            // Wait 1.5s for the OS to release the USB driver interface and map it to the private server
-                            try? await Task.sleep(nanoseconds: 1_500_000_000)
-                            await deviceManager.detectDevice()
-                            isUSBOccupied = await deviceManager.isUSBDeviceOccupiedByDefaultServer()
-                            isClaimingUSB = false
-                            
-                            // If the device is still not connected, alert the user with troubleshooting steps
-                            if !deviceManager.isConnected {
-                                errorMessage = "USB connection was released, but your device is still not detected.\n\nPlease try:\n• Unplugging and re-plugging the USB cable.\n• Toggling 'USB Debugging' off and on in Developer Options.\n• Checking your phone screen for an 'Allow USB debugging' prompt."
-                                showErrorAlert = true
-                            }
+            NavigationSplitView {
+                SidebarView(
+                    sidebarManager: sidebarManager,
+                    topDestination: topDestination,
+                    onSelectDestination: { destination in
+                        topDestination = destination
+                        if destination == .files {
+                            activeAppFilter = nil
+                        } else if destination == .apps, activeAppFilter == nil {
+                            activeAppFilter = .user
                         }
                     },
-                    diagnosticsControl: diagnosticsControl
+                    isDeviceConnected: isDeviceActiveForNavigation,
+                    isQuickShareReceiving: quickShareManager.isReceivingActive,
+                    quickShareBadgeCount: quickShareManager.pendingConsentQueue.count + quickShareManager.activeTransfersCount,
+                    currentPath: currentPath,
+                    onNavigate: { path in
+                        topDestination = .files
+                        activeAppFilter = nil
+                        navigateTo(path)
+                    },
+                    trashCount: fileActionManager.trashedItems.count,
+                    onOpenTrash: { showTrashView = true },
+                    activeAppFilter: activeAppFilter,
+                    onSelectAppFilter: { filter in
+                        topDestination = .apps
+                        activeAppFilter = filter
+                    },
+                    storageStats: deviceManager.storageStats
                 )
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
+            } detail: {
+                if topDestination == .quickShare {
+                    QuickShareView(quickShareManager: quickShareManager)
+                } else if isDeviceActiveForNavigation {
+                    VStack(spacing: 0) {
+                        connectedDetailContent
+
+                        if deviceManager.connectionHealthMonitor.isReconnecting {
+                            reconnectionBanner
+                        }
+                    }
+                } else {
+                    EmptyStateView(
+                        isDetecting: deviceManager.isDetecting,
+                        isCheckingDevices: deviceManager.isDetectionInProgress,
+                        isSearchingWireless: deviceManager.isWirelessReconnectHuntActive,
+                        scanStartedAt: deviceManager.connectionScanStartedAt,
+                        scanTimeout: deviceManager.connectionScanTimeout,
+                        scanTimedOut: deviceManager.connectionScanTimedOut,
+                        lastCheckedAt: deviceManager.lastDetectionDate,
+                        recognizedWirelessDevices: deviceManager.recognizedWirelessDevices,
+                        isRefreshingRecognizedDevices: deviceManager.isRefreshingRecognizedDevices,
+                        lastRecognizedRefreshDate: deviceManager.lastRecognizedRefreshDate,
+                        recognizedRefreshError: deviceManager.recognizedRefreshError,
+                        connectingWirelessSerials: deviceManager.connectingWirelessSerials,
+                        recognizedConnectionErrors: deviceManager.recognizedConnectionErrors,
+                        userDisconnected: deviceManager.userDisconnected,
+                        unavailableDevice: deviceManager.availableDevices.first { $0.status != "device" },
+                        onRetry: {
+                            Task { await deviceManager.retryDeviceDetection() }
+                        },
+                        onConnectWiFi: { tab in
+                            wirelessDestination = tab
+                        },
+                        onRefreshRecognizedDevices: {
+                            Task { await deviceManager.refreshRecognizedWirelessDevices() }
+                        },
+                        onConnectRecognizedDevice: { serial in
+                            Task { await deviceManager.connectRecognizedWirelessDevice(serial: serial) }
+                        },
+                        onRemoveRecognizedDevice: { serial in
+                            deviceManager.removeRecognizedWirelessDevice(serial: serial)
+                        },
+                        isUSBOccupied: isUSBOccupied,
+                        isClaimingUSB: isClaimingUSB,
+                        onClaimUSB: {
+                            isClaimingUSB = true
+                            Task {
+                                _ = await ADBManager.recoverPrivateUSBTransportIfNeeded(forceRestart: true)
+                                // Wait 1.5s for the OS to release the USB driver interface and map it to the private server
+                                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                await deviceManager.detectDevice()
+                                isUSBOccupied = await deviceManager.isUSBDeviceOccupiedByDefaultServer()
+                                isClaimingUSB = false
+                                
+                                // If the device is still not connected, alert the user with troubleshooting steps
+                                if !deviceManager.isConnected {
+                                    errorMessage = "USB connection was released, but your device is still not detected.\n\nPlease try:\n• Unplugging and re-plugging the USB cable.\n• Toggling 'USB Debugging' off and on in Developer Options.\n• Checking your phone screen for an 'Allow USB debugging' prompt."
+                                    showErrorAlert = true
+                                }
+                            }
+                        },
+                        onOpenQuickShare: {
+                            topDestination = .quickShare
+                        },
+                        diagnosticsControl: diagnosticsControl
+                    )
+                }
             }
 
             TransferProgressContainer(
                 downloadManager: downloadManager,
                 uploadManager: uploadManager,
                 deviceManager: deviceManager,
-                appManager: appManager
+                appManager: appManager,
+                quickShareManager: quickShareManager,
+                onOpenQuickShare: {
+                    topDestination = .quickShare
+                }
             )
         }
         .overlay(alignment: .topTrailing) {
@@ -875,29 +959,50 @@ struct ContentView: View {
             appManager.operationEngine.downloadManager = downloadManager
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            let lock = NSLock()
             var fileURLs: [URL] = []
             let group = DispatchGroup()
+            let capturedDestination = topDestination
+            let capturedFilter = activeAppFilter
             for provider in providers {
                 group.enter()
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                    if let u = url { fileURLs.append(u) }
+                    if let u = url {
+                        lock.lock()
+                        fileURLs.append(u)
+                        lock.unlock()
+                    }
                     group.leave()
                 }
             }
             group.notify(queue: .main) {
-                if !fileURLs.isEmpty {
-                    if let filter = activeAppFilter {
-                        // User is in the App Manager!
-                        // Install any dropped app package formats
-                        for url in fileURLs {
+                lock.lock()
+                let urls = fileURLs
+                lock.unlock()
+                guard !urls.isEmpty else { return }
+
+                switch capturedDestination {
+                case .quickShare:
+                    quickShareManager.stageOutgoingFiles(urls)
+                case .apps:
+                    guard deviceManager.isConnected, let filter = capturedFilter else { return }
+                    for url in urls {
+                        let ext = url.pathExtension.lowercased()
+                        if ext == "apk" || ext == "xapk" || ext == "apks" || ext == "zip" || ext == "apkm" {
+                            appManager.queueInstall(url: url, currentFilter: filter)
+                        }
+                    }
+                case .files:
+                    guard deviceManager.isConnected else { return }
+                    if let filter = capturedFilter {
+                        for url in urls {
                             let ext = url.pathExtension.lowercased()
                             if ext == "apk" || ext == "xapk" || ext == "apks" || ext == "zip" || ext == "apkm" {
                                 appManager.queueInstall(url: url, currentFilter: filter)
                             }
                         }
                     } else {
-                        // User is in the File Browser!
-                        handleUpload(urls: fileURLs)
+                        handleUpload(urls: urls)
                     }
                 }
             }
@@ -936,25 +1041,7 @@ struct ContentView: View {
 
     // Extracted to keep `body` chain under Swift complexity limit
     @ViewBuilder
-    private var connectedContent: some View {
-        NavigationSplitView {
-            SidebarView(
-                sidebarManager: sidebarManager,
-                currentPath: currentPath,
-                onNavigate: { path in
-                    activeAppFilter = nil
-                    navigateTo(path)
-                },
-                trashCount: fileActionManager.trashedItems.count,
-                onOpenTrash: { showTrashView = true },
-                activeAppFilter: activeAppFilter,
-                onSelectAppFilter: { filter in
-                    activeAppFilter = filter
-                },
-                storageStats: deviceManager.storageStats
-            )
-            .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 300)
-        } detail: {
+    private var connectedDetailContent: some View {
             VStack(spacing: 0) {
                 unifiedStatusBanner
 
@@ -1153,7 +1240,6 @@ struct ContentView: View {
             }
             .searchable(text: $searchQuery, placement: .toolbar, prompt: activeAppFilter != nil ? "Search apps..." : "Search files...")
             }
-        }
     }
 
         // MARK: - Computed Properties for Alerts
@@ -1204,6 +1290,7 @@ struct ContentView: View {
     // MARK: - Global Actions
     
     private func handleGlobalCopy() {
+        guard isFileBrowserActive else { return }
         let items = files.filter { selectedFiles.contains($0.id) }
         if items.isEmpty {
             print("⌘C: No matching files in current listing (selectedFiles=\(selectedFiles.count), files=\(files.count))")
@@ -1214,6 +1301,7 @@ struct ContentView: View {
     }
     
     private func handleGlobalCut() {
+        guard isFileBrowserActive else { return }
         let items = files.filter { selectedFiles.contains($0.id) }
         if items.isEmpty {
             print("⌘X: No matching files in current listing")
@@ -1224,6 +1312,7 @@ struct ContentView: View {
     }
     
     private func handleGlobalPaste() {
+        guard isFileBrowserActive else { return }
         if !fileActionManager.clipboard.isEmpty {
             // Internal paste — sequential: paste first, then refresh once.
             Task {
@@ -1246,7 +1335,7 @@ struct ContentView: View {
     // MARK: - Keyboard Shortcut Handlers
     
     private func handleSelectAll() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
 
         // Keep the standard Command-A behavior while editing search or rename text.
         if let textView = NSApp.keyWindow?.firstResponder as? NSTextView,
@@ -1259,12 +1348,12 @@ struct ContentView: View {
     }
 
     private func handleDeselectAll() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         selectedFiles.removeAll()
     }
     
     private func handleNavigateUp() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         // Navigate to the parent directory of currentPath
         let parent = (currentPath as NSString).deletingLastPathComponent
         // Don't go above root
@@ -1273,7 +1362,7 @@ struct ContentView: View {
     }
     
     private func handleOpenSelected() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         // Open the first selected item (same as double-click)
         guard let firstId = selectedFiles.first,
               let file = files.first(where: { $0.id == firstId }) else { return }
@@ -1288,7 +1377,7 @@ struct ContentView: View {
     }
     
     private func handleDeleteShortcut() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         let items = files.filter { selectedFiles.contains($0.id) }
         guard !items.isEmpty else { return }
         
@@ -1316,7 +1405,7 @@ struct ContentView: View {
     }
     
     private func handlePermanentDeleteShortcut() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         let items = files.filter { selectedFiles.contains($0.id) }
         guard !items.isEmpty else { return }
         permanentDeleteCount = items.count
@@ -1324,7 +1413,7 @@ struct ContentView: View {
     }
     
     private func handleRenameShortcut() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         // Only rename when exactly one item is selected
         guard selectedFiles.count == 1,
               let fileId = selectedFiles.first,
@@ -1343,7 +1432,7 @@ struct ContentView: View {
     }
     
     private func handleQuickPreview() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         guard selectedFiles.count == 1,
               let fileId = selectedFiles.first,
               let file = files.first(where: { $0.id == fileId }),
@@ -1354,7 +1443,7 @@ struct ContentView: View {
     }
     
     private func handleGetInfo() {
-        guard activeAppFilter == nil else { return }
+        guard isFileBrowserActive else { return }
         guard selectedFiles.count == 1,
               let fileId = selectedFiles.first,
               let file = files.first(where: { $0.id == fileId }) else { return }

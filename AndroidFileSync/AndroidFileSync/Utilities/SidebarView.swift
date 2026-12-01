@@ -3,6 +3,11 @@ import AppKit
 
 struct SidebarView: View {
     @ObservedObject var sidebarManager: SidebarManager
+    let topDestination: AppDestination
+    let onSelectDestination: (AppDestination) -> Void
+    let isDeviceConnected: Bool
+    var isQuickShareReceiving: Bool = false
+    var quickShareBadgeCount: Int = 0
     let currentPath: String
     let onNavigate: (String) -> Void
     var trashCount: Int = 0
@@ -14,6 +19,8 @@ struct SidebarView: View {
     @State private var showRestoreAlert = false
     
     enum SidebarItem: Hashable {
+        case quickShare
+        case connectDevice
         case folder(String)
         case apps
     }
@@ -21,14 +28,22 @@ struct SidebarView: View {
     // Derived binding to map external state to List selection
     private var selectionBinding: Binding<SidebarItem?> {
         Binding {
-            if onSelectAppFilter != nil && activeAppFilter != nil { return .apps }
+            if topDestination == .quickShare { return .quickShare }
+            if !isDeviceConnected { return .connectDevice }
+            if onSelectAppFilter != nil && (topDestination == .apps || activeAppFilter != nil) { return .apps }
             return .folder(currentPath)
         } set: { newValue in
             guard let val = newValue else { return }
             switch val {
+            case .quickShare:
+                onSelectDestination(.quickShare)
+            case .connectDevice:
+                onSelectDestination(.files)
             case .folder(let path):
+                onSelectDestination(.files)
                 onNavigate(path)
             case .apps:
+                onSelectDestination(.apps)
                 onSelectAppFilter?(.user)
             }
         }
@@ -38,64 +53,93 @@ struct SidebarView: View {
         VStack(spacing: 0) {
             List(selection: selectionBinding) {
 
-                // ── Quick Access ────────────────────────────────────────────────
-                Section {
-                    ForEach(sidebarManager.visibleItems.filter { item in
-                        !sidebarManager.checkedPaths.contains(item.path)
-                            || sidebarManager.existingPaths.contains(item.path)
-                    }) { item in
-                        QuickAccessRow(
-                            item: item,
-                            isChecking: !sidebarManager.checkedPaths.contains(item.path),
-                            storageInfo: storageStats[item.path],
-                            onRemove: { sidebarManager.removeItem(item) }
-                        )
-                        .tag(SidebarItem.folder(item.path))
-                    }
-                } header: {
-                    HStack {
-                        Text("Quick Access")
+                // ── Wireless Transfer (Always Available Without ADB) ──────────────
+                Section("Wireless") {
+                    HStack(spacing: 8) {
+                        Label("Quick Share", systemImage: "dot.radiowaves.left.and.right")
                         Spacer()
-                        if sidebarManager.hasHiddenBuiltIns {
-                            Button {
-                                showRestoreAlert = true
-                            } label: {
-                                Image(systemName: "arrow.counterclockwise")
-                                    .foregroundColor(.orange)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Restore hidden default folders")
+                        if quickShareBadgeCount > 0 {
+                            Text("\(quickShareBadgeCount)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Color.accentColor, in: Capsule())
+                        } else if isQuickShareReceiving {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 7, height: 7)
+                                .help("Receiving over Wi-Fi LAN")
                         }
                     }
+                    .tag(SidebarItem.quickShare)
                 }
-                
-                // ── Apps Section ─────────────────────────────────────────────────
-                if onSelectAppFilter != nil {
-                    Section("Apps") {
-                        Label("Apps", systemImage: "square.grid.2x2.fill")
-                            .tag(SidebarItem.apps)
+
+                if isDeviceConnected {
+                    // ── Quick Access ────────────────────────────────────────────────
+                    Section {
+                        ForEach(sidebarManager.visibleItems.filter { item in
+                            !sidebarManager.checkedPaths.contains(item.path)
+                                || sidebarManager.existingPaths.contains(item.path)
+                        }) { item in
+                            QuickAccessRow(
+                                item: item,
+                                isChecking: !sidebarManager.checkedPaths.contains(item.path),
+                                storageInfo: storageStats[item.path],
+                                onRemove: { sidebarManager.removeItem(item) }
+                            )
+                            .tag(SidebarItem.folder(item.path))
+                        }
+                    } header: {
+                        HStack {
+                            Text("Quick Access")
+                            Spacer()
+                            if sidebarManager.hasHiddenBuiltIns {
+                                Button {
+                                    showRestoreAlert = true
+                                } label: {
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .foregroundColor(.orange)
+                                }
+                                .buttonStyle(.plain)
+                                .help("Restore hidden default folders")
+                            }
+                        }
                     }
-                }
-                
-                if let openTrash = onOpenTrash {
-                    Section("Trash") {
-                        Button(action: openTrash) {
-                            HStack {
-                                Label("Trash", systemImage: trashCount > 0 ? "trash.fill" : "trash")
-                                    .foregroundColor(trashCount > 0 ? .red : .primary)
-                                Spacer()
-                                if trashCount > 0 {
-                                    Text("\(trashCount)")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundColor(.white)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.red)
-                                        .cornerRadius(8)
+                    
+                    // ── Apps Section ─────────────────────────────────────────────────
+                    if onSelectAppFilter != nil {
+                        Section("Apps") {
+                            Label("Apps", systemImage: "square.grid.2x2.fill")
+                                .tag(SidebarItem.apps)
+                        }
+                    }
+                    
+                    if let openTrash = onOpenTrash {
+                        Section("Trash") {
+                            Button(action: openTrash) {
+                                HStack {
+                                    Label("Trash", systemImage: trashCount > 0 ? "trash.fill" : "trash")
+                                        .foregroundColor(trashCount > 0 ? .red : .primary)
+                                    Spacer()
+                                    if trashCount > 0 {
+                                        Text("\(trashCount)")
+                                            .font(.system(size: 11, weight: .semibold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.red)
+                                            .cornerRadius(8)
+                                    }
                                 }
                             }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
+                    }
+                } else {
+                    Section("Device") {
+                        Label("Connect Android", systemImage: "cable.connector")
+                            .tag(SidebarItem.connectDevice)
                     }
                 }
             }
@@ -107,18 +151,20 @@ struct SidebarView: View {
                 HStack(spacing: 16) {
                     Spacer()
                     FooterLink(
-                        icon: GitHubIcon(size: 16, color: .secondary),
+                        icon: GitHubIcon(size: 14, color: .secondary),
                         title: "GitHub",
                         destination: URL(string: "https://github.com/Santosh7017/AndroidFileSync")!
                     )
+                    .help("View on GitHub")
+
                     FooterLink(
-                        icon: PayPalIcon(size: 16, color: .secondary),
-                        title: "Donate",
-                        destination: URL(string: "https://paypal.me/santosh7017")!
+                        icon: GitHubSponsorIcon(size: 14),
+                        title: "Sponsor",
+                        destination: URL(string: "https://github.com/sponsors/Santosh7017")!
                     )
+                    .help("Sponsor on GitHub")
                     Spacer()
                 }
-                .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 .background(Color(NSColor.windowBackgroundColor).opacity(0.3))
             }
@@ -131,10 +177,19 @@ struct SidebarView: View {
             Text("All hidden default folders will reappear in the sidebar.")
         }
         .onAppear {
-            Task { await sidebarManager.checkExistence() }
+            if isDeviceConnected {
+                Task { await sidebarManager.checkExistence() }
+            }
+        }
+        .onChange(of: isDeviceConnected) { connected in
+            if connected {
+                Task { await sidebarManager.checkExistence() }
+            }
         }
         .onChange(of: sidebarManager.visibleItems.count) { _ in
-            Task { await sidebarManager.checkExistence() }
+            if isDeviceConnected {
+                Task { await sidebarManager.checkExistence() }
+            }
         }
     }
 
@@ -261,6 +316,21 @@ struct GitHubIcon: View {
     }
 }
 
+// MARK: - GitHub Sponsor Icon
+struct GitHubSponsorIcon: View {
+    var size: CGFloat = 14
+
+    // GitHub Sponsors pink (#DB61A2)
+    private let sponsorPink = Color(red: 0.859, green: 0.380, blue: 0.635)
+
+    var body: some View {
+        Image(systemName: "heart.fill")
+            .font(.system(size: size * 0.75, weight: .semibold))
+            .foregroundColor(sponsorPink)
+            .frame(width: size, height: size)
+    }
+}
+
 // MARK: - PayPal Icon Drawing (Colorful dual-P logo)
 struct PayPalIcon: View {
     var size: CGFloat = 16
@@ -346,18 +416,29 @@ struct PayPalIcon: View {
 // MARK: - Footer Link View
 struct FooterLink<Icon: View>: View {
     let icon: Icon
-    let title: String
+    let title: String?
     let destination: URL
     @State private var isHovered = false
-    
+
+    init(icon: Icon, title: String?, destination: URL) {
+        self.icon = icon
+        self.title = title
+        self.destination = destination
+    }
+
     var body: some View {
         Link(destination: destination) {
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 icon
-                Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                if let title {
+                    Text(title)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
             }
             .foregroundColor(isHovered ? .primary : .secondary)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hover in

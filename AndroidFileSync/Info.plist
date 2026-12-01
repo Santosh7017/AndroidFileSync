@@ -8,6 +8,8 @@
 	<array>
 		<string>_adb-tls-pairing._tcp</string>
 		<string>_adb-tls-connect._tcp</string>
+		<string>_FC9F5ED42C8A._tcp</string>
+		<string>_FC9F5ED42C8A._tcp.</string>
 	</array>
 </dict>
 </plist>

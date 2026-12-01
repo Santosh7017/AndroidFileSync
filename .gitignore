@@ -23,10 +23,16 @@ xcuserdata/
 
 # Swift Package Manager
 .build/
+.swiftpm/
 Packages/
 Package.pins
 Package.resolved
 *.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
+# Track local Swift packages checked into AndroidFileSync/Packages
+!AndroidFileSync/Packages/
+AndroidFileSync/Packages/*
+!AndroidFileSync/Packages/QuickShareCore/
+!AndroidFileSync/Packages/QuickShareCore/Package.resolved
 
 # CocoaPods
 Pods/
@@ -44,6 +50,8 @@ Carthage/Checkouts/
 *.framework
 *.dmg
 *.pkg
+*.xcarchive
+*.xcresult
 
 # Provisioning profiles
 *.mobileprovision
@@ -64,16 +72,20 @@ playground.xcworkspace
 # Misc
 *.log
 *.tmp
+*.swp
+*.swo
 *~
 
-.continue/agents/new-config.yaml
+.continue/
 .codegraph
-
 
 # Project-specific & Local Test Suites
 AndroidFileSync/remove_bg.swift
+AndroidFileSync/testRegex.swift
 AndroidFileSync/ConnectionTests/
 AndroidFileSync/SelectionTests/
+
+
 
 # Python & Test Runner Artifacts
 __pycache__/
@@ -83,3 +95,4 @@ __pycache__/
 # Temp directories
 .tmp/
 AndroidFileSync/tests/test-storage-access.sh
+AndroidFileSync/Packages/QuickShareCore/Tests/

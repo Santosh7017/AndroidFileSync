@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		45AA00012F000001008AABAB /* QuickShareCore in Frameworks */ = {isa = PBXBuildFile; productRef = 45AA00032F000001008AABAB /* QuickShareCore */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXCopyFilesBuildPhase section */
 		453BAF2F2EC66C1D008AABAB /* Embed Foundation Extensions */ = {
 			isa = PBXCopyFilesBuildPhase;
@@ -45,6 +49,8 @@
 				Managers/PairingMDNSProbe.swift,
 				Managers/PairingNetworkAccess.swift,
 				Managers/QRPairingService.swift,
+				Managers/QuickShare/QuickShareManager.swift,
+				Managers/QuickShare/QuickShareNotificationCoordinator.swift,
 				Managers/SidebarManager.swift,
 				Managers/SupportPromptManager.swift,
 				Managers/ThumbnailProvider.swift,
@@ -52,8 +58,10 @@
 				Managers/UploadManager.swift,
 				Managers/USBDeviceMonitor.swift,
 				Managers/WirelessDiscovery.swift,
+				Models/AppDestination.swift,
 				Models/AppInfo.swift,
 				Models/Models.swift,
+				Models/QuickShareModels.swift,
 				Resources/adb,
 				Utilities/AppCodeSigning.swift,
 				Utilities/CommandProcess.swift,
@@ -65,6 +73,7 @@
 				Utilities/FileSelectionNavigator.swift,
 				Utilities/Logger.swift,
 				Utilities/QuickAccessItem.swift,
+				Utilities/QuickShareSettings.swift,
 				Utilities/Settings.swift,
 				Utilities/Shell.swift,
 				Utilities/SidebarView.swift,
@@ -73,6 +82,7 @@
 				Utilities/TransferConstants.swift,
 				Views/ActionToolbar.swift,
 				Views/AppBrowserView.swift,
+				Views/CommunityPromptOverlay.swift,
 				Views/EmptyStateView.swift,
 				Views/FileBrowserView.swift,
 				Views/FileInfoView.swift,
@@ -81,6 +91,10 @@
 				Views/FileThumbnailView.swift,
 				Views/FileTileView.swift,
 				Views/HeaderView.swift,
+				Views/QuickShareConsentView.swift,
+				Views/QuickShareDeviceRow.swift,
+				Views/QuickShareTransferView.swift,
+				Views/QuickShareView.swift,
 				Views/ReportIssuePopoverView.swift,
 				Views/SelectionToolbar.swift,
 				Views/StorageAccessErrorView.swift,
@@ -110,6 +124,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				45AA00012F000001008AABAB /* QuickShareCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -159,6 +174,7 @@
 			);
 			name = AndroidFileSync;
 			packageProductDependencies = (
+				45AA00032F000001008AABAB /* QuickShareCore */,
 			);
 			productName = AndroidFileSync;
 			productReference = 453BAF092EC66BC4008AABAB /* AndroidFileSync.app */;
@@ -188,6 +204,9 @@
 			);
 			mainGroup = 453BAF002EC66BC4008AABAB;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				45AA00022F000001008AABAB /* XCLocalSwiftPackageReference "Packages/QuickShareCore" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 453BAF0A2EC66BC4008AABAB /* Products */;
 			projectDirPath = "";
@@ -368,7 +387,7 @@
 					/opt/homebrew/Cellar/libmtp/1.1.22/lib,
 					/opt/homebrew/Cellar/libusb/1.0.29/lib,
 				);
-				MARKETING_VERSION = "2.3.3";
+				MARKETING_VERSION = 2.3.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santosh.AndroidFileSync1;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -418,7 +437,7 @@
 					/opt/homebrew/Cellar/libmtp/1.1.22/lib,
 					/opt/homebrew/Cellar/libusb/1.0.29/lib,
 				);
-				MARKETING_VERSION = "2.3.3";
+				MARKETING_VERSION = 2.3.3;
 				PRODUCT_BUNDLE_IDENTIFIER = com.santosh.AndroidFileSync1;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				PROVISIONING_PROFILE_SPECIFIER = "";
@@ -461,6 +480,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		45AA00022F000001008AABAB /* XCLocalSwiftPackageReference "Packages/QuickShareCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/QuickShareCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		45AA00032F000001008AABAB /* QuickShareCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 45AA00022F000001008AABAB /* XCLocalSwiftPackageReference "Packages/QuickShareCore" */;
+			productName = QuickShareCore;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 453BAF012EC66BC4008AABAB /* Project object */;
 }
