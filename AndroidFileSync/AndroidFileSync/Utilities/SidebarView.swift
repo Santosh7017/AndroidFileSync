@@ -160,7 +160,8 @@ struct SidebarView: View {
                     FooterLink(
                         icon: GitHubSponsorIcon(size: 14),
                         title: "Sponsor",
-                        destination: URL(string: "https://github.com/sponsors/Santosh7017")!
+                        destination: URL(string: "https://github.com/sponsors/Santosh7017")!,
+                        onOpen: { DonationPromptManager.shared.markCompletedExternally() }
                     )
                     .help("Sponsor on GitHub")
                     Spacer()
@@ -418,16 +419,21 @@ struct FooterLink<Icon: View>: View {
     let icon: Icon
     let title: String?
     let destination: URL
+    let onOpen: (() -> Void)?
     @State private var isHovered = false
 
-    init(icon: Icon, title: String?, destination: URL) {
+    init(icon: Icon, title: String?, destination: URL, onOpen: (() -> Void)? = nil) {
         self.icon = icon
         self.title = title
         self.destination = destination
+        self.onOpen = onOpen
     }
 
     var body: some View {
-        Link(destination: destination) {
+        Button {
+            onOpen?()
+            NSWorkspace.shared.open(destination)
+        } label: {
             HStack(spacing: 3) {
                 icon
                 if let title {
@@ -441,6 +447,7 @@ struct FooterLink<Icon: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
         .onHover { hover in
             isHovered = hover
             if hover {
