@@ -590,6 +590,8 @@ struct ContentView: View {
                             .init(label: "❤️ Sponsor on GitHub", action: { donationPromptManager.openGitHubSponsorsAndMarkDone() }),
                             .init(label: "Support via PayPal", action: { donationPromptManager.openPayPalAndMarkDone() }),
                         ],
+                        secondaryDismissTitle: donationPromptManager.shouldOfferPermanentOptOut ? "Don't Ask Again" : nil,
+                        onSecondaryDismiss: donationPromptManager.shouldOfferPermanentOptOut ? { donationPromptManager.dontAskAgain() } : nil,
                         onDismiss: { donationPromptManager.snooze() }
                     )
                 }

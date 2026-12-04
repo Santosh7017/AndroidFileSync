@@ -7,6 +7,7 @@ final class SupportPromptManager: ObservableObject {
     static let shared = SupportPromptManager()
 
     @Published var shouldShowPrompt = false
+    private(set) var didShowPromptThisSession = false
 
     private let firstUseDateKey = "supportPromptFirstUseDate"
     private let sessionCountKey = "supportPromptSessionCount"
@@ -69,6 +70,7 @@ final class SupportPromptManager: ObservableObject {
                 guard let self else { return }
                 self.scheduledPromptTask = nil
                 guard self.isEligibleForPrompt else { return }
+                self.didShowPromptThisSession = true
                 self.shouldShowPrompt = true
                 UserDefaults.standard.set(Date(), forKey: self.lastPromptDateKey)
             }

@@ -9,6 +9,8 @@ struct CommunityPromptOverlay: View {
     let title: String
     let message: String
     let buttons: [PromptButton]
+    var secondaryDismissTitle: String? = nil
+    var onSecondaryDismiss: (() -> Void)? = nil
     let onDismiss: () -> Void
 
     struct PromptButton: Identifiable {
@@ -18,13 +20,14 @@ struct CommunityPromptOverlay: View {
     }
 
     @State private var appeared = false
+    @State private var isDismissing = false
 
     var body: some View {
         ZStack {
             // Dimmed backdrop — click to dismiss
             Color.black.opacity(appeared ? 0.25 : 0)
                 .ignoresSafeArea()
-                .onTapGesture { dismiss() }
+                .onTapGesture { dismiss(completion: onDismiss) }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Dismiss")
 
@@ -51,11 +54,20 @@ struct CommunityPromptOverlay: View {
                         .controlSize(.regular)
                     }
 
-                    Button("Not Now") { dismiss() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .padding(.top, 2)
+                    VStack(spacing: 6) {
+                        Button("Not Now") { dismiss(completion: onDismiss) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11))
+                            .foregroundColor(.secondary)
+
+                        if let secondaryDismissTitle, let onSecondaryDismiss {
+                            Button(secondaryDismissTitle) { dismiss(completion: onSecondaryDismiss) }
+                                .buttonStyle(.plain)
+                                .font(.system(size: 11))
+                                .foregroundColor(.secondary.opacity(0.75))
+                        }
+                    }
+                    .padding(.top, 2)
                 }
             }
             .padding(24)
@@ -69,8 +81,10 @@ struct CommunityPromptOverlay: View {
         .onAppear { appeared = true }
     }
 
-    private func dismiss() {
+    private func dismiss(completion: @escaping () -> Void) {
+        guard !isDismissing else { return }
+        isDismissing = true
         withAnimation(.easeOut(duration: 0.15)) { appeared = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { onDismiss() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { completion() }
     }
 }
