@@ -74,6 +74,8 @@ playground.xcworkspace
 AndroidFileSync/remove_bg.swift
 AndroidFileSync/ConnectionTests/
 AndroidFileSync/SelectionTests/
+AndroidFileSync/tests/
+AndroidFileSync/testRegex.swift
 
 # Python & Test Runner Artifacts
 __pycache__/
@@ -82,4 +84,3 @@ __pycache__/
 
 # Temp directories
 .tmp/
-AndroidFileSync/tests/test-storage-access.sh
