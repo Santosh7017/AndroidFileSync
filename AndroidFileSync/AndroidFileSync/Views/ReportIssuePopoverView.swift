@@ -8,6 +8,7 @@ import AppKit
 
 struct ReportIssuePopoverView: View {
     @ObservedObject var diagnosticsControl: DiagnosticsControl
+    @State private var logErrorMessage: String?
 
     private let githubIssueURL = URL(string: "https://github.com/Santosh7017/AndroidFileSync/issues/new")!
 
@@ -32,7 +33,7 @@ struct ReportIssuePopoverView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Enable Logging")
                         .font(.subheadline.weight(.medium))
-                    Text("Collect diagnostic logs to help troubleshoot issues. No private data is collected.")
+                    Text("Enable before retrying the issue, then use View Logs in Finder. Quick Share hides names, addresses, file paths, and credentials. ADB logs may include device details.")
                         .font(.caption)
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -43,9 +44,12 @@ struct ReportIssuePopoverView: View {
             // View Logs button (only when logging enabled)
             if diagnosticsControl.isEnabled {
                 Button {
-                    if let url = AppLogger.logFileURL {
-                        NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
+                    AppLogger.flush()
+                    guard let url = AppLogger.logFileURL, AppLogger.fileWriteError == nil else {
+                        logErrorMessage = AppLogger.fileWriteError ?? "The diagnostic log is unavailable. Retry with logging enabled."
+                        return
                     }
+                    NSWorkspace.shared.selectFile(url.path, inFileViewerRootedAtPath: "")
                 } label: {
                     Label("View Logs in Finder", systemImage: "doc.text.magnifyingglass")
                         .font(.subheadline)
@@ -77,5 +81,13 @@ struct ReportIssuePopoverView: View {
         }
         .padding(16)
         .frame(width: 280)
+        .alert("Logs Unavailable", isPresented: Binding(
+            get: { logErrorMessage != nil },
+            set: { if !$0 { logErrorMessage = nil } }
+        )) {
+            Button("OK") { logErrorMessage = nil }
+        } message: {
+            Text(logErrorMessage ?? "")
+        }
     }
 }

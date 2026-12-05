@@ -10,13 +10,19 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
     nonisolated static let declineActionID = "QUICKSHARE_DECLINE"
 
     private let center = UNUserNotificationCenter.current()
+    private let diagnostics: QuickShareDiagnostics
     private var didConfigure = false
     private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
 
     var onConsentAction: ((UUID, UUID, Bool) -> Void)?
 
-    override init() {
+    init(diagnostics: QuickShareDiagnostics) {
+        self.diagnostics = diagnostics
         super.init()
+    }
+
+    nonisolated private func log(_ message: @autoclosure () -> String) {
+        diagnostics.log(message(), to: { AppLogger.log("📡 [QuickShare] \($0)") })
     }
 
     func configureIfNeeded(requestAuthorization: Bool) {
@@ -41,6 +47,7 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
                 options: []
             )
             center.setNotificationCategories([incomingCategory])
+            log("notifications configured")
         }
 
         Task { @MainActor [weak self] in
@@ -48,9 +55,16 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
             let settings = await self.center.notificationSettings()
             let status = settings.authorizationStatus
             self.authorizationStatus = status
+            self.log("notifications authorization status=\(status.rawValue)")
             if requestAuthorization && status == .notDetermined {
-                let granted = (try? await self.center.requestAuthorization(options: [.alert, .sound])) ?? false
-                self.authorizationStatus = granted ? .authorized : .denied
+                do {
+                    let granted = try await self.center.requestAuthorization(options: [.alert, .sound])
+                    self.authorizationStatus = granted ? .authorized : .denied
+                    self.log("notifications permission_result granted=\(granted)")
+                } catch {
+                    self.authorizationStatus = .denied
+                    self.log("notifications permission_failed error=\(QuickShareDiagnostics.errorSummary(error))")
+                }
             }
         }
     }
@@ -64,6 +78,7 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
             let status = settings.authorizationStatus
             self.authorizationStatus = status
             guard status == .authorized || status == .provisional else {
+                self.log("session=\(request.sessionID.uuidString) consent_notification skipped reason=not_authorized")
                 return
             }
 
@@ -91,11 +106,17 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
                 content: content,
                 trigger: nil
             )
-            try? await self.center.add(req)
+            do {
+                try await self.center.add(req)
+                self.log("session=\(request.sessionID.uuidString) consent_notification posted")
+            } catch {
+                self.log("session=\(request.sessionID.uuidString) consent_notification failed error=\(QuickShareDiagnostics.errorSummary(error))")
+            }
         }
     }
 
     func dismissConsentNotification(for sessionID: UUID) {
+        log("session=\(sessionID.uuidString) consent_notification dismissal_requested")
         let identifier = Self.consentNotificationIdentifier(for: sessionID)
         center.removePendingNotificationRequests(withIdentifiers: [identifier])
         center.removeDeliveredNotifications(withIdentifiers: [identifier])
@@ -107,7 +128,10 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
             let settings = await self.center.notificationSettings()
             let status = settings.authorizationStatus
             self.authorizationStatus = status
-            guard status == .authorized || status == .provisional else { return }
+            guard status == .authorized || status == .provisional else {
+                self.log("session=\(sessionID.uuidString) outcome_notification skipped reason=not_authorized")
+                return
+            }
 
             let content = UNMutableNotificationContent()
             content.title = title
@@ -118,7 +142,12 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
                 content: content,
                 trigger: nil
             )
-            try? await self.center.add(req)
+            do {
+                try await self.center.add(req)
+                self.log("session=\(sessionID.uuidString) outcome_notification posted")
+            } catch {
+                self.log("session=\(sessionID.uuidString) outcome_notification failed error=\(QuickShareDiagnostics.errorSummary(error))")
+            }
         }
     }
 
@@ -130,6 +159,7 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
             if !ids.isEmpty {
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
             }
+            self.log("consent_notifications cleanup_requested count=\(ids.count)")
         }
     }
 
@@ -160,6 +190,7 @@ final class QuickShareNotificationCoordinator: NSObject, UNUserNotificationCente
             let isAccept = (response.actionIdentifier == Self.acceptActionID)
             let isDecline = (response.actionIdentifier == Self.declineActionID || response.actionIdentifier == UNNotificationDismissActionIdentifier)
             if isAccept || isDecline {
+                log("session=\(sessionID.uuidString) notification_consent_action accepted=\(isAccept)")
                 Task { @MainActor in
                     self.onConsentAction?(sessionID, token, isAccept)
                 }

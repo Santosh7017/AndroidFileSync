@@ -2367,59 +2367,47 @@ class ADBManager {
 
     static func pullFileWithProgress(
         devicePath: String,
-        localPath: String
+        localPath: String,
+        deviceSerial: String? = nil
     ) -> AsyncThrowingStream<(UInt64, Double), Error> {
         return AsyncThrowingStream { continuation in
             let adbPath = getADBPath()
-            
-            Task {
-                var exitCode: Int32 = 0
-                var adbError = ""
-                
-                await withTaskGroup(of: Void.self) { group in
-                    // Task 1: Run the download
-                    group.addTask {
-                        let (code, _, err) = await Shell.runAsync(adbPath, args: deviceArgs(["pull", "-a", devicePath, localPath]))
-                        exitCode = code
-                        adbError = err
-                    }
-                    
-                    // Task 2: Poll for progress
-                    group.addTask {
-                        var lastSize: UInt64 = 0
-                        var lastCheck = Date()
-                        
-                        while !Task.isCancelled {
-                            if FileManager.default.fileExists(atPath: localPath) {
-                                if let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
-                                   let currentSize = attrs[.size] as? UInt64 {
-                                    
-                                    let now = Date()
-                                    let timeDiff = now.timeIntervalSince(lastCheck)
-                                    
-                                    if currentSize > lastSize && timeDiff >= 0.1 {
-                                        let bytesDiff = currentSize - lastSize
-                                        let speed = Double(bytesDiff) / timeDiff / (1024 * 1024) // MB/s
-                                        
-                                        continuation.yield((currentSize, speed))
-                                        
-                                        lastSize = currentSize
-                                        lastCheck = now
-                                    }
-                                }
-                            }
-                            
-                            try? await Task.sleep(nanoseconds: 1_000_000_000) // 1 second
+            let pullArguments = ["pull", "-a", devicePath, localPath]
+            let arguments = deviceSerial.map { ["-s", $0] + pullArguments } ?? deviceArgs(pullArguments)
+            let localURL = URL(fileURLWithPath: localPath)
+
+            let task = Task.detached {
+                let transfer = Task { await Shell.runAsync(adbPath, args: arguments) }
+                let polling = Task {
+                    var lastSize: UInt64 = 0
+                    var lastCheck = Date()
+                    while !Task.isCancelled {
+                        let currentSize = localTransferSize(at: localURL)
+                        let now = Date()
+                        let timeDiff = now.timeIntervalSince(lastCheck)
+                        if currentSize > lastSize && timeDiff >= 0.1 {
+                            let speed = Double(currentSize - lastSize) / timeDiff / (1024 * 1024)
+                            continuation.yield((currentSize, speed))
+                            lastSize = currentSize
+                            lastCheck = now
                         }
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
                     }
-                    
-                    // Wait for download to complete
-                    await group.next()
-                    
-                    // Cancel the polling task
-                    group.cancelAll()
                 }
-                
+
+                let (exitCode, _, adbError) = await withTaskCancellationHandler {
+                    await transfer.value
+                } onCancel: {
+                    transfer.cancel()
+                    polling.cancel()
+                }
+                polling.cancel()
+                await polling.value
+
+                guard !Task.isCancelled else {
+                    continuation.finish(throwing: CancellationError())
+                    return
+                }
                 if exitCode != 0 {
                     let errMsg = adbError.trimmingCharacters(in: .whitespacesAndNewlines)
                     continuation.finish(throwing: NSError(
@@ -2428,15 +2416,28 @@ class ADBManager {
                         userInfo: [NSLocalizedDescriptionKey: errMsg.isEmpty ? "Download failed" : errMsg]
                     ))
                 } else {
-                    // Send final update
-                    if let attrs = try? FileManager.default.attributesOfItem(atPath: localPath),
-                       let finalSize = attrs[.size] as? UInt64 {
-                        continuation.yield((finalSize, 0))
-                    }
+                    continuation.yield((localTransferSize(at: localURL), 0))
                     continuation.finish()
                 }
             }
+            continuation.onTermination = { _ in task.cancel() }
         }
+    }
+
+    nonisolated private static func localTransferSize(at url: URL) -> UInt64 {
+        guard let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]) else { return 0 }
+        guard values.isDirectory == true else { return UInt64(max(0, values.fileSize ?? 0)) }
+        guard let enumerator = FileManager.default.enumerator(
+            at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+        ) else { return 0 }
+        var size: UInt64 = 0
+        for case let fileURL as URL in enumerator {
+            if let file = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+               file.isRegularFile == true {
+                size += UInt64(max(0, file.fileSize ?? 0))
+            }
+        }
+        return size
     }
 
     static func pushFileWithProgress(

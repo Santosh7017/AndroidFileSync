@@ -31,13 +31,17 @@ final class QuickShareScanner: @unchecked Sendable {
     private var probeStates: [String: QuickShareReceiverAvailability] = [:]
     private var probeJobs: [String: QuickShareReceiverProbe] = [:]
     private var probeLastStarted: [String: TimeInterval] = [:]
+    private var diagnosticAdvertisements: [String: String] = [:]
+    private var diagnosticPeerIDs: Set<String> = []
 
     private let onPeersChanged: @Sendable ([QuickSharePeer]) -> Void
     private let onStateChanged: @Sendable (Bool, String?) -> Void
     private let onQRMatch: @Sendable (QuickSharePeer, UUID) -> Void
     private let onDiagnostic: @Sendable (String) -> Void
+    private let diagnostics: QuickShareDiagnostics
 
     init(
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
         onPeersChanged: @escaping @Sendable ([QuickSharePeer]) -> Void,
         onStateChanged: @escaping @Sendable (Bool, String?) -> Void,
         onQRMatch: @escaping @Sendable (QuickSharePeer, UUID) -> Void,
@@ -47,7 +51,12 @@ final class QuickShareScanner: @unchecked Sendable {
         self.onStateChanged = onStateChanged
         self.onQRMatch = onQRMatch
         self.onDiagnostic = onDiagnostic
+        self.diagnostics = diagnostics
         queue.setSpecific(key: queueKey, value: true)
+    }
+
+    private func diagnostic(_ message: @autoclosure () -> String) {
+        diagnostics.log(message(), to: onDiagnostic)
     }
 
     func setExcludedEndpointID(_ endpointID: String?) {
@@ -68,7 +77,9 @@ final class QuickShareScanner: @unchecked Sendable {
     func start() {
         queue.async { [self] in
             guard !isBrowsing else { return }
+            diagnostic("scanner starting Bonjour type=\(QuickShareEndpointInfo.serviceType)")
             if let problem = QuickShareDiscoverySupport.configurationError(in: Bundle.main.infoDictionary ?? [:]) {
+                diagnostic("scanner configuration failed: \(problem)")
                 onStateChanged(false, problem)
                 return
             }
@@ -82,6 +93,7 @@ final class QuickShareScanner: @unchecked Sendable {
                 guard let self, let browser else { return }
                 dispatchPrecondition(condition: .onQueue(self.queue))
                 guard self.browser === browser else { return }
+                self.diagnostic("scanner browser state=\(QuickShareDiagnostics.stateSummary(state))")
                 switch state {
                 case .ready:
                     self.onStateChanged(true, nil)
@@ -121,6 +133,7 @@ final class QuickShareScanner: @unchecked Sendable {
     func stop() {
         queue.async { [self] in
             guard isBrowsing || browser != nil else { return }
+            diagnostic("scanner stopping")
             isBrowsing = false
             browser?.stateUpdateHandler = nil
             browser?.browseResultsChangedHandler = nil
@@ -145,14 +158,36 @@ final class QuickShareScanner: @unchecked Sendable {
         queue.async { [self] in
             guard entries[id] != nil, let key = probeKey(for: id) else { return }
             probeStates[key, default: QuickShareReceiverAvailability()].failedConnection()
-            onDiagnostic("Removed an unavailable Quick Share receiver after its connection failed.")
+            diagnostic("scanner receiver unavailable peer=\(diagnostics.identifier(id)) probeTarget=\(diagnostics.identifier(key)); hiding after connection failure")
             publishCurrentSnapshot()
         }
     }
 
+    func logDiagnosticSnapshot() {
+        queue.async { [self] in
+            guard diagnostics.isEnabled else { return }
+            diagnostic("scanner snapshot browsing=\(isBrowsing) browserState=\(browser.map { QuickShareDiagnostics.stateSummary($0.state) } ?? "none") advertisements=\(advertisements.count) selectablePeers=\(entries.count) excludedEndpoints=\(excludedEndpointIDs.count) qrActive=\(activeQRSession != nil) allowHiddenQR=\(allowHiddenQRReceivers) probeTargets=\(probeTargets.keys.map { diagnostics.identifier($0) }.sorted())")
+            for advertisement in advertisements { diagnostic(advertisementDiagnostic(advertisement)) }
+        }
+    }
+
+    private func advertisementDiagnostic(_ advertisement: QuickShareDiscoverySnapshot.Advertisement) -> String {
+        let info = advertisement.endpointInfo
+        let metadata: String
+        if let info {
+            metadata = "version=\(info.version) hidden=\(info.isHidden) deviceType=\(info.deviceType) vendor=\(String(describing: info.vendorID)) namePresent=\(info.name?.isEmpty == false) qrDataPresent=\(info.qrCodeData != nil)"
+        } else {
+            metadata = "endpointInfo=\(advertisement.txt?["n"] == nil ? "missing" : "invalid")"
+        }
+        let address = advertisement.txt?["IPv4"].map { diagnostics.identifier($0) } ?? "absent"
+        return "scanner advertisement service=\(diagnostics.identifier(advertisement.serviceName)) localDomain=\(advertisement.canonicalDomain == "local.") interfaceCount=\(advertisement.interfaceNames.count) endpointIDValid=\(advertisement.endpointID != nil) IPv4=\(address) \(metadata)"
+    }
+
     private func applyResults(_ allResults: Set<NWBrowser.Result>) {
+        diagnostic("scanner Bonjour results=\(allResults.count)")
         var currentAdvertisements: [String: QuickShareDiscoverySnapshot.Advertisement] = [:]
         var currentResults: [String: NWBrowser.Result] = [:]
+        var currentDiagnostics: [String: String] = [:]
         for result in allResults {
             guard result.interfaces.isEmpty || !result.interfaces.allSatisfy({ $0.type == .loopback }),
                   case let .service(name, _, domain, _) = result.endpoint else { continue }
@@ -162,6 +197,12 @@ final class QuickShareScanner: @unchecked Sendable {
                 serviceName: name, domain: domain,
                 interfaceNames: result.interfaces.map(\.name), txt: txt
             )
+            let diagnosticKey = "\(name)|\(domain)|\(advertisement.interfaceNames.sorted())"
+            if diagnostics.isEnabled {
+                let summary = advertisementDiagnostic(advertisement)
+                currentDiagnostics[diagnosticKey] = summary
+                if diagnosticAdvertisements[diagnosticKey] != summary { diagnostic(summary) }
+            }
             guard let key = advertisement.key else { continue }
             // Multiple interfaces can report one service. Prefer usable TXT
             // data if one interface has it and another has only a cached PTR.
@@ -169,6 +210,10 @@ final class QuickShareScanner: @unchecked Sendable {
             currentAdvertisements[key] = advertisement
             currentResults[key] = result
         }
+        for key in diagnosticAdvertisements.keys.sorted() where currentDiagnostics[key] == nil {
+            diagnostic("scanner advertisement removed service=\(diagnostics.identifier(key))")
+        }
+        diagnosticAdvertisements = currentDiagnostics
         advertisements = Array(currentAdvertisements.values)
         results = currentResults
         updateProbeTargets()
@@ -205,6 +250,11 @@ final class QuickShareScanner: @unchecked Sendable {
             guard let endpoint = endpoints[peer.id] ?? results[peer.id]?.endpoint else { return nil }
             return (peer.id, DiscoveredEntry(result: results[peer.id], endpoint: endpoint, peer: peer))
         })
+        let peerIDs = Set(entries.keys)
+        if peerIDs != diagnosticPeerIDs {
+            diagnostic("scanner selectable receivers=\(peerIDs.map { diagnostics.identifier($0) }.sorted()) advertisements=\(advertisements.count)")
+            diagnosticPeerIDs = peerIDs
+        }
         onPeersChanged(peers)
         // Install every selected endpoint before invoking reentrant QR lookup.
         if let generation = activeQRSession?.generation,
@@ -224,6 +274,8 @@ final class QuickShareScanner: @unchecked Sendable {
         entries.removeAll()
         results.removeAll()
         advertisements.removeAll()
+        diagnosticAdvertisements.removeAll()
+        diagnosticPeerIDs.removeAll()
         onPeersChanged([])
         // Keep first-observation order across a browser refresh. The next full
         // snapshot prunes history for services that have actually disappeared.
@@ -290,9 +342,9 @@ final class QuickShareScanner: @unchecked Sendable {
                 let current = self.probeStates[key]?.services
                 if previous != current {
                     if let current, !current.isEmpty {
-                        self.onDiagnostic("Fresh Quick Share DNS response: \(current.count) active service(s).")
+                        self.diagnostic("scanner fresh DNS target=\(self.diagnostics.identifier(key)) activeServices=\(current.count) ports=\(current.map(\.port))")
                     } else if current != nil {
-                        self.onDiagnostic("Quick Share receiver no longer answers fresh DNS checks; hiding cached entries.")
+                        self.diagnostic("scanner fresh DNS target=\(self.diagnostics.identifier(key)) unavailable; hiding cached entries")
                     }
                 }
                 self.publishCurrentSnapshot()

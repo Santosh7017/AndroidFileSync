@@ -89,6 +89,8 @@ final class LengthPrefixedConnection: @unchecked Sendable {
     private let connection: NWConnection
     private let queue: DispatchQueue
     private let maxFrameLength: Int
+    private let onDiagnostic: @Sendable (String) -> Void
+    private let diagnostics: QuickShareDiagnostics
     private var decoder: LengthPrefixedFrameDecoder
 
     private var onReadyHandler: (() -> Void)?
@@ -107,12 +109,20 @@ final class LengthPrefixedConnection: @unchecked Sendable {
     init(
         connection: NWConnection,
         queue: DispatchQueue,
-        maxFrameLength: Int = QuickShareConfiguration.default.maxFrameLength
+        maxFrameLength: Int = QuickShareConfiguration.default.maxFrameLength,
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
+        onDiagnostic: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.connection = connection
         self.queue = queue
         self.maxFrameLength = maxFrameLength
+        self.onDiagnostic = onDiagnostic
+        self.diagnostics = diagnostics
         self.decoder = LengthPrefixedFrameDecoder(maxFrameLength: maxFrameLength)
+    }
+
+    private func diagnostic(_ message: @autoclosure () -> String) {
+        diagnostics.log(message(), to: onDiagnostic)
     }
 
     func start(
@@ -130,8 +140,12 @@ final class LengthPrefixedConnection: @unchecked Sendable {
         connection.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             dispatchPrecondition(condition: .onQueue(self.queue))
+            self.diagnostic("TCP state=\(QuickShareDiagnostics.stateSummary(state)) \(self.diagnostics.endpointSummary(self.connection.endpoint))")
             switch state {
             case .ready:
+                if let path = self.connection.currentPath {
+                    self.diagnostic("TCP path status=\(path.status) interfaces=\(path.availableInterfaces.map { "\($0.name):\($0.type)" }) local=\(self.diagnostics.endpointSummary(path.localEndpoint)) remote=\(self.diagnostics.endpointSummary(path.remoteEndpoint))")
+                }
                 self.onReadyHandler?()
                 self.receiveLoop()
             case .failed(let nwError):
@@ -174,6 +188,7 @@ final class LengthPrefixedConnection: @unchecked Sendable {
             dispatchPrecondition(condition: .onQueue(self.queue))
             self.inFlightSends = max(0, self.inFlightSends - 1)
             let mapped = nwError.map(Self.mapNWError)
+            if let nwError { self.diagnostic("TCP write failed error=\(QuickShareDiagnostics.errorSummary(nwError))") }
             if let mapped, self.lastWriteError == nil {
                 self.lastWriteError = mapped
             }
@@ -271,6 +286,7 @@ final class LengthPrefixedConnection: @unchecked Sendable {
             if self.isClosed { return }
 
             if isComplete {
+                self.diagnostic("TCP EOF incompleteFrame=\(self.decoder.hasIncompleteFrame)")
                 if self.decoder.hasIncompleteFrame {
                     self.terminate(with: QuickShareCoreError.protocolError("Peer disconnected mid-frame"))
                 } else {
@@ -280,6 +296,7 @@ final class LengthPrefixedConnection: @unchecked Sendable {
             }
 
             if let nwError {
+                self.diagnostic("TCP receive failed error=\(QuickShareDiagnostics.errorSummary(nwError))")
                 self.terminate(with: Self.mapNWError(nwError))
                 return
             }
@@ -317,6 +334,7 @@ final class LengthPrefixedConnection: @unchecked Sendable {
         connection.cancel()
 
         let finalError = error ?? lastWriteError
+        diagnostic("TCP terminated error=\(QuickShareDiagnostics.errorSummary(finalError)) inFlightSends=\(inFlightSends)")
         failDrainWaiters(with: finalError ?? QuickShareCoreError.network("Connection closed"))
 
         let handler = onClosedHandler

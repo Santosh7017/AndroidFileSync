@@ -45,6 +45,7 @@ final class QuickShareSession: @unchecked Sendable {
     let role: QuickShareSessionRole
     private let queue: DispatchQueue
     private let configuration: QuickShareConfiguration
+    private let diagnostics: QuickShareDiagnostics
     private let transport: QuickShareFrameTransport
     private let destinationDirectoryProvider: @Sendable () throws -> URL
     private let fileStore: ReceivedFileStore
@@ -81,6 +82,7 @@ final class QuickShareSession: @unchecked Sendable {
     private var peerClosedCleanlyWhileFinalizing = false
     private var outboundAllBytesProcessed = false
     private var localCancelRequested = false
+    private var isFailing = false
 
     // Timers (all scheduled on `queue`)
     private var handshakeTimer: DispatchSourceTimer?
@@ -93,10 +95,16 @@ final class QuickShareSession: @unchecked Sendable {
     private var keepAliveSeqNum: UInt32 = 0
 
     // Timestamps & state tracking
-    private var state: InternalState = .connecting
+    private var state: InternalState = .connecting {
+        didSet {
+            if state != oldValue { diagnostic("state \(oldValue) -> \(state)") }
+        }
+    }
     private let startedAt = Date()
     private var finishedAt: Date?
     private var lastErrorMessage: String?
+    private var lastProgressLogAt: TimeInterval = 0
+    private var lastLoggedFileIndex: Int?
     private var savedURLs: [URL] = []
 
     // Event sink (called from `queue`, consumer dispatches asynchronously)
@@ -109,6 +117,7 @@ final class QuickShareSession: @unchecked Sendable {
         role: QuickShareSessionRole,
         queue: DispatchQueue? = nil,
         configuration: QuickShareConfiguration = .default,
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
         transport: QuickShareFrameTransport,
         localEndpointID: String,
         localDisplayName: String,
@@ -128,6 +137,7 @@ final class QuickShareSession: @unchecked Sendable {
         self.role = role
         self.queue = queue ?? DispatchQueue(label: "com.androidfilesync.quickshare.session.\(id.uuidString.prefix(8))", qos: .utility)
         self.configuration = configuration
+        self.diagnostics = diagnostics
         self.transport = transport
         self.localEndpointID = localEndpointID
         self.localDisplayName = localDisplayName
@@ -156,9 +166,21 @@ final class QuickShareSession: @unchecked Sendable {
 
     var sessionQueue: DispatchQueue { queue }
 
+    func logDiagnosticSnapshot() {
+        queue.async { [self] in
+            diagnostic("snapshot encrypted=\(isEncrypted) pairedKeyEncryptionReceived=\(receivedPairedKeyEncryption) pairedKeyResultReceived=\(receivedPairedKeyResult) files=\(attachments.count) bytes=\(bytesTransferred)/\(totalBytes)")
+        }
+    }
+
+    private func diagnostic(_ message: @autoclosure () -> String) {
+        diagnostics.log("session=\(id.uuidString) role=\(role.rawValue) elapsed=\(String(format: "%.3f", Date().timeIntervalSince(startedAt)))s state=\(state): \(message())",
+                        to: { [onEvent] in onEvent(.diagnosticLog($0)) })
+    }
+
     func start() {
         queue.async { [self] in
             guard state == .connecting else { return }
+            diagnostic("starting files=\(attachments.count) bytes=\(totalBytes) qrSend=\(qrSession != nil)")
             if role == .outbound { startReceiverDeadline() }
             else { startHandshakeDeadline() }
             emitSnapshot()
@@ -183,9 +205,11 @@ final class QuickShareSession: @unchecked Sendable {
                   state == .awaitingUserConsent,
                   let activeToken = activeConsentToken,
                   activeToken == token else {
+                diagnostic("consent ignored reason=stale_or_invalid_request")
                 return
             }
             activeConsentToken = nil
+            diagnostic("local consent accepted=\(accepted)")
             consentTimer?.cancel()
             consentTimer = nil
             onEvent(.consentDismissed(sessionID: id))
@@ -226,6 +250,7 @@ final class QuickShareSession: @unchecked Sendable {
     func cancel() {
         queue.async { [self] in
             guard !isTerminal else { return }
+            diagnostic("local cancellation_requested")
             localCancelRequested = true
 
             if let token = activeConsentToken {
@@ -251,6 +276,7 @@ final class QuickShareSession: @unchecked Sendable {
     private func handleTransportReady() {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !isTerminal else { return }
+        diagnostic("TCP ready")
         receiverTimer?.cancel()
         receiverTimer = nil
         startHandshakeDeadline()
@@ -265,8 +291,10 @@ final class QuickShareSession: @unchecked Sendable {
                     displayName: localDisplayName
                 )
                 transport.sendFrame(connReq, completion: nil)
+                diagnostic("send CONNECTION_REQUEST mediums=[wifiLan]")
                 let clientInit = try ukey2.makeClientInit()
                 transport.sendFrame(clientInit, completion: nil)
+                diagnostic("send UKEY2_CLIENT_INIT")
                 state = .awaitingServerInit
                 startReceiverDeadline()
                 emitSnapshot()
@@ -279,6 +307,10 @@ final class QuickShareSession: @unchecked Sendable {
     private func handleIncomingFrame(_ rawData: Data) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !isTerminal else { return }
+
+        if !isEncrypted || state == .inboundPairedKeyExchange || state == .outboundPairedKeyExchange {
+            diagnostic("receive frame bytes=\(rawData.count) encrypted=\(isEncrypted)")
+        }
 
         do {
             if isEncrypted {
@@ -304,7 +336,10 @@ final class QuickShareSession: @unchecked Sendable {
 
     private func handleTransportClosed(error: Error?) {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !isTerminal else { return }
+        // forceClose can invoke this callback synchronously while failSession
+        // is already cleaning up the same failure.
+        guard !isTerminal, !isFailing else { return }
+        diagnostic("TCP closed error=\(QuickShareDiagnostics.errorSummary(error))")
 
         if let error {
             if role == .outbound, state == .connecting || state == .awaitingServerInit {
@@ -351,22 +386,26 @@ final class QuickShareSession: @unchecked Sendable {
                 ? endpointInfo.name!
                 : "Android Device"
             peerDeviceType = endpointInfo.deviceType
+            diagnostic("receive CONNECTION_REQUEST deviceType=\(endpointInfo.deviceType) version=\(endpointInfo.version)")
             state = .awaitingClientInit
             emitSnapshot()
 
         case (.inbound, .awaitingClientInit):
             let serverInit = try ukey2.processClientInitAndMakeServerInit(frameData)
             transport.sendFrame(serverInit, completion: nil)
+            diagnostic("receive UKEY2_CLIENT_INIT; send UKEY2_SERVER_INIT")
             state = .awaitingClientFinished
 
         case (.inbound, .awaitingClientFinished):
             let result = try ukey2.processClientFinished(frameData)
             try installUKEY2Result(result)
+            diagnostic("receive UKEY2_CLIENT_FINISH; keys established")
             state = .awaitingInboundConnectionResponse
             emitSnapshot()
 
         case (.inbound, .awaitingInboundConnectionResponse):
             let accepted = try NearbyConnectionsCodec.decodeConnectionResponse(frameData)
+            diagnostic("receive CONNECTION_RESPONSE accepted=\(accepted)")
             guard accepted else {
                 finishTerminal(phase: .rejected, error: QuickShareCoreError.canceled(.userRejected))
                 transport.closeGracefully(finalFrame: nil, drainTimeout: 0.5)
@@ -374,6 +413,7 @@ final class QuickShareSession: @unchecked Sendable {
             }
             let myResp = try NearbyConnectionsCodec.makeConnectionResponse(accepted: true)
             transport.sendFrame(myResp, completion: nil)
+            diagnostic("send CONNECTION_RESPONSE accepted=true; enabling encryption")
 
             // Transition permanently to encrypted SecureMessage phase
             isEncrypted = true
@@ -389,16 +429,19 @@ final class QuickShareSession: @unchecked Sendable {
             receiverTimer?.cancel()
             receiverTimer = nil
             try installUKEY2Result(result)
+            diagnostic("receive UKEY2_SERVER_INIT; keys established; send UKEY2_CLIENT_FINISH")
             transport.sendFrame(clientFinish, completion: nil)
 
             let myResp = try NearbyConnectionsCodec.makeConnectionResponse(accepted: true)
             transport.sendFrame(myResp, completion: nil)
+            diagnostic("send CONNECTION_RESPONSE accepted=true")
 
             state = .awaitingOutboundConnectionResponse
             emitSnapshot()
 
         case (.outbound, .awaitingOutboundConnectionResponse):
             let accepted = try NearbyConnectionsCodec.decodeConnectionResponse(frameData)
+            diagnostic("receive CONNECTION_RESPONSE accepted=\(accepted)")
             guard accepted else {
                 finishTerminal(phase: .rejected, error: QuickShareCoreError.canceled(.userRejected))
                 transport.closeGracefully(finalFrame: nil, drainTimeout: 0.5)
@@ -445,7 +488,8 @@ final class QuickShareSession: @unchecked Sendable {
                 try sendEncryptedOfflineFrame(reply)
             }
 
-        case .disconnection:
+        case .disconnection(let requestSafe, let ackSafe):
+            diagnostic("receive DISCONNECTION requestSafe=\(requestSafe) ackSafe=\(ackSafe) encrypted=\(isEncrypted) pairedKeyEncryptionReceived=\(receivedPairedKeyEncryption) pairedKeyResultReceived=\(receivedPairedKeyResult)")
             if state == .finalizingInbound || state == .receivingFiles {
                 if inFlightFileIO > 0 {
                     peerClosedCleanlyWhileFinalizing = true
@@ -459,12 +503,17 @@ final class QuickShareSession: @unchecked Sendable {
                 completeOutboundSuccessfully()
             } else if state == .awaitingPeerConsent || state == .sendingFiles {
                 failSession(with: QuickShareCoreError.canceled(.remoteCanceled))
+            } else if role == .outbound, state == .outboundPairedKeyExchange {
+                failSession(with: QuickShareCoreError.protocolError(
+                    "Peer disconnected during transfer setup. The phone ended verification before any files were sent. Keep it unlocked, open Quick Share Receive, select Everyone for 10 minutes, then try again."
+                ))
             } else {
                 failSession(with: QuickShareCoreError.protocolError("Peer disconnected during transfer setup"))
             }
 
         case .bandwidthUpgradeNegotiation(let medium):
             let desc = medium.map { "\($0)" } ?? "unknown"
+            diagnostic("receive BANDWIDTH_UPGRADE_NEGOTIATION medium=\(desc)")
             throw QuickShareCoreError.unsupportedMedium("Unsupported bandwidth upgrade requested (\(desc))")
 
         case .payloadTransfer(let transfer):
@@ -487,12 +536,17 @@ final class QuickShareSession: @unchecked Sendable {
             }
 
         case .other(let frameType):
-            onEvent(.diagnosticLog("Ignored unhandled encrypted OfflineFrame type: \(frameType)"))
+            diagnostic("ignored encrypted OfflineFrame type=\(frameType)")
         }
     }
 
     private func handleQuickShareFrame(_ frame: DecodedQuickShareFrame) throws {
         dispatchPrecondition(condition: .onQueue(queue))
+
+        switch frame {
+        case .progressUpdate: break
+        default: diagnostic("receive \(frame.diagnosticSummary)")
+        }
 
         if case .cancel = frame {
             let reason: QuickShareCoreError = .canceled(.remoteCanceled)
@@ -517,10 +571,11 @@ final class QuickShareSession: @unchecked Sendable {
                 state = .awaitingIntroduction
             }
 
-        case (.inbound, .inboundPairedKeyExchange, .pairedKeyResult):
+        case (.inbound, .inboundPairedKeyExchange, .pairedKeyResult(let status)):
             guard !receivedPairedKeyResult else {
                 throw QuickShareCoreError.protocolError("Duplicate PairedKeyResult frame")
             }
+            try validatePeerVerificationResult(status)
             receivedPairedKeyResult = true
             if receivedPairedKeyEncryption {
                 state = .awaitingIntroduction
@@ -535,7 +590,7 @@ final class QuickShareSession: @unchecked Sendable {
             // Android can confirm its own side after INTRODUCTION. This is not
             // the receiver's consent: retain the local token, deadline and state.
             // Also tolerate an in-flight confirmation after local acceptance.
-            onEvent(.diagnosticLog("Sender confirmed Quick Share setup in \(state); preserving the receiver's decision."))
+            diagnostic("sender confirmed setup; preserving receiver consent")
 
         case (.inbound, .awaitingUserConsent, .progressUpdate),
              (.inbound, .receivingFiles, .progressUpdate),
@@ -554,10 +609,11 @@ final class QuickShareSession: @unchecked Sendable {
                 try beginOutboundIntroduction()
             }
 
-        case (.outbound, .outboundPairedKeyExchange, .pairedKeyResult):
+        case (.outbound, .outboundPairedKeyExchange, .pairedKeyResult(let status)):
             guard !receivedPairedKeyResult else {
                 throw QuickShareCoreError.protocolError("Duplicate PairedKeyResult frame")
             }
+            try validatePeerVerificationResult(status)
             receivedPairedKeyResult = true
             if receivedPairedKeyEncryption {
                 try beginOutboundIntroduction()
@@ -567,7 +623,18 @@ final class QuickShareSession: @unchecked Sendable {
             try handleOutboundPeerResponse(status)
 
         default:
-            throw QuickShareCoreError.protocolError("Unexpected Quick Share frame \(frame) in state \(state)")
+            throw QuickShareCoreError.protocolError("Unexpected Quick Share frame \(frame.diagnosticSummary) in state \(state)")
+        }
+    }
+
+    private func validatePeerVerificationResult(_ status: Sharing_Nearby_PairedKeyResultFrame.Status) throws {
+        switch status {
+        case .success, .unable:
+            // An unverified contact can still transfer with explicit consent.
+            // This never overrides a failed verification or local approval.
+            return
+        case .fail, .unknown:
+            throw QuickShareCoreError.protocolError("Paired key verification was rejected by the other device.")
         }
     }
 
@@ -846,6 +913,9 @@ final class QuickShareSession: @unchecked Sendable {
     // MARK: - Outbound Frame Helpers
 
     private func sendQuickShareFrame(_ serializedQuickShare: Data, completion: ((Error?) -> Void)? = nil) throws {
+        if let decoded = try? QuickShareMetadataCodec.decode(serializedQuickShare, configuration: configuration) {
+            diagnostic("send \(decoded.diagnosticSummary)")
+        }
         let frames = try PayloadTransferCodec.makeBytesPayloadFrames(
             data: serializedQuickShare,
             payloadID: Int64.random(in: 1...Int64.max)
@@ -913,6 +983,7 @@ final class QuickShareSession: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             guard let self, !self.isTerminal,
                   self.state == .connecting || self.state == .awaitingServerInit else { return }
+            self.diagnostic("deadline_expired kind=receiver")
             self.reportReceiverUnavailable()
             self.failSession(with: QuickShareCoreError.timedOut(
                 "The receiver is unavailable or not responding. Open Quick Share's receive view on the phone and try again."
@@ -928,6 +999,7 @@ final class QuickShareSession: @unchecked Sendable {
         timer.schedule(deadline: .now() + configuration.handshakeTimeout)
         timer.setEventHandler { [weak self] in
             guard let self, !self.isTerminal else { return }
+            self.diagnostic("deadline_expired kind=handshake")
             self.failSession(with: QuickShareCoreError.timedOut("Quick Share handshake timed out"))
         }
         handshakeTimer = timer
@@ -947,6 +1019,7 @@ final class QuickShareSession: @unchecked Sendable {
             guard let self, !self.isTerminal,
                   self.state == .awaitingUserConsent,
                   self.activeConsentToken == token else { return }
+            self.diagnostic("deadline_expired kind=local_consent")
             self.activeConsentToken = nil
             self.onEvent(.consentDismissed(sessionID: self.id))
             self.sendQuickShareResponseAndClose(
@@ -965,6 +1038,7 @@ final class QuickShareSession: @unchecked Sendable {
         timer.schedule(deadline: .now() + configuration.peerConsentTimeout)
         timer.setEventHandler { [weak self] in
             guard let self, !self.isTerminal, self.state == .awaitingPeerConsent else { return }
+            self.diagnostic("deadline_expired kind=peer_consent")
             self.failSession(with: QuickShareCoreError.canceled(.timedOut))
         }
         consentTimer = timer
@@ -997,6 +1071,7 @@ final class QuickShareSession: @unchecked Sendable {
         timer.schedule(deadline: .now() + configuration.livenessTimeout)
         timer.setEventHandler { [weak self] in
             guard let self, !self.isTerminal else { return }
+            self.diagnostic("deadline_expired kind=liveness")
             self.failSession(with: QuickShareCoreError.timedOut("Lost connection with remote device"))
         }
         livenessTimer = timer
@@ -1012,7 +1087,10 @@ final class QuickShareSession: @unchecked Sendable {
 
     private func failSession(with error: Error) {
         dispatchPrecondition(condition: .onQueue(queue))
-        guard !isTerminal else { return }
+        guard !isTerminal, !isFailing else { return }
+        isFailing = true
+        defer { isFailing = false }
+        diagnostic("failure encrypted=\(isEncrypted) bytes=\(bytesTransferred)/\(totalBytes) error=\(QuickShareDiagnostics.errorSummary(error))")
 
         if role == .inbound, state == .awaitingIntroduction {
             if let coreErr = error as? QuickShareCoreError {
@@ -1049,6 +1127,7 @@ final class QuickShareSession: @unchecked Sendable {
     private func finishTerminal(phase: QuickShareTransferPhase, error: Error?) {
         dispatchPrecondition(condition: .onQueue(queue))
         guard !isTerminal else { return }
+        diagnostic("finished phase=\(phase.rawValue) files=\(attachments.count) bytes=\(bytesTransferred)/\(totalBytes) savedFiles=\(savedURLs.count) error=\(QuickShareDiagnostics.errorSummary(error))")
         receiverTimer?.cancel()
         receiverTimer = nil
 
@@ -1066,10 +1145,12 @@ final class QuickShareSession: @unchecked Sendable {
         bytesReassembler.reset()
 
         if role == .inbound && phase != .completed {
+            diagnostic("partial_file_cleanup requested")
             incomingHandler.abortAndCleanUp()
         }
         if role == .outbound {
             outgoingHandler.closeAllHandles()
+            diagnostic("source_file_handles closed")
         }
 
         state = .terminal(phase)
@@ -1091,6 +1172,15 @@ final class QuickShareSession: @unchecked Sendable {
             let info = outgoingHandler.currentProgressInfo
             currentIndex = info.fileIndex
             currentName = info.fileName
+        }
+
+        if diagnostics.isEnabled, uiPhase == .transferring {
+            let now = ProcessInfo.processInfo.systemUptime
+            if currentIndex != lastLoggedFileIndex || now - lastProgressLogAt >= 5 {
+                diagnostic("transfer_progress fileIndex=\(currentIndex) files=\(attachments.count) bytes=\(bytesTransferred)/\(totalBytes)")
+                lastProgressLogAt = now
+                lastLoggedFileIndex = currentIndex
+            }
         }
 
         let snapshot = QuickShareTransferSnapshot(

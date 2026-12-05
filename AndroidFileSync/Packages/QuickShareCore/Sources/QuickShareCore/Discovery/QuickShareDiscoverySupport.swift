@@ -1,9 +1,35 @@
 import Foundation
 import Network
 import dnssd
+import Darwin
 
 /// NoAuth can occur before macOS offers a Local Network permission prompt.
 public enum QuickShareDiscoverySupport {
+    /// Local interface addresses help distinguish VPN routing and separate LANs.
+    /// Do not include SSIDs, hardware addresses, TXT tokens, or file contents.
+    static func networkDiagnosticDescription(diagnostics: QuickShareDiagnostics) -> String {
+        guard diagnostics.isEnabled else { return "disabled" }
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return "interfaces unavailable errno=\(errno)" }
+        defer { freeifaddrs(first) }
+        var cursor = first
+        var descriptions: [String] = []
+        while let item = cursor {
+            defer { cursor = item.pointee.ifa_next }
+            guard let address = item.pointee.ifa_addr,
+                  address.pointee.sa_family == UInt8(AF_INET) || address.pointee.sa_family == UInt8(AF_INET6),
+                  item.pointee.ifa_flags & UInt32(IFF_LOOPBACK) == 0 else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &host,
+                              socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else { continue }
+            let name = String(cString: item.pointee.ifa_name)
+            let up = item.pointee.ifa_flags & UInt32(IFF_UP) != 0
+            let multicast = item.pointee.ifa_flags & UInt32(IFF_MULTICAST) != 0
+            descriptions.append("\(name) address=\(diagnostics.identifier(String(cString: host))) family=\(address.pointee.sa_family == UInt8(AF_INET) ? "IPv4" : "IPv6") up=\(up) multicast=\(multicast)")
+        }
+        return descriptions.sorted().joined(separator: "; ")
+    }
+
     public static func configurationError(in info: [String: Any]) -> String? {
         guard let purpose = info["NSLocalNetworkUsageDescription"] as? String,
               !purpose.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {

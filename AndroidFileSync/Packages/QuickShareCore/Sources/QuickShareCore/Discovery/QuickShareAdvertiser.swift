@@ -14,16 +14,26 @@ final class QuickShareAdvertiser: @unchecked Sendable {
 
     private let onStateChanged: @Sendable (QuickShareAdvertiserState) -> Void
     private let onIncomingConnection: @Sendable (NWConnection) -> Void
+    private let onDiagnostic: @Sendable (String) -> Void
+    private let diagnostics: QuickShareDiagnostics
 
     init(
         displayName: String,
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
         onStateChanged: @escaping @Sendable (QuickShareAdvertiserState) -> Void,
-        onIncomingConnection: @escaping @Sendable (NWConnection) -> Void
+        onIncomingConnection: @escaping @Sendable (NWConnection) -> Void,
+        onDiagnostic: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.displayName = displayName
         self.onStateChanged = onStateChanged
         self.onIncomingConnection = onIncomingConnection
+        self.onDiagnostic = onDiagnostic
+        self.diagnostics = diagnostics
         queue.setSpecific(key: queueKey, value: true)
+    }
+
+    private func diagnostic(_ message: @autoclosure () -> String) {
+        diagnostics.log(message(), to: onDiagnostic)
     }
 
     func start(displayName: String? = nil) {
@@ -56,8 +66,15 @@ final class QuickShareAdvertiser: @unchecked Sendable {
         }
     }
 
+    func logDiagnosticSnapshot() {
+        queue.async { [self] in
+            diagnostic("receiver snapshot listenerPresent=\(listener != nil) port=\(activePort) registered=\(registeredEndpoints.map { diagnostics.endpointSummary($0) }.sorted())")
+        }
+    }
+
     private func beginListening() {
         dispatchPrecondition(condition: .onQueue(queue))
+        diagnostic("receiver starting Bonjour type=\(QuickShareEndpointInfo.serviceType)")
         if let problem = QuickShareDiscoverySupport.configurationError(in: Bundle.main.infoDictionary ?? [:]) {
             onStateChanged(.failed(problem))
             return
@@ -76,6 +93,7 @@ final class QuickShareAdvertiser: @unchecked Sendable {
             newListener.stateUpdateHandler = { [weak self, weak newListener] state in
                 guard let self, let newListener,
                       self.generation == runGeneration, self.listener === newListener else { return }
+                self.diagnostic("receiver listener state=\(QuickShareDiagnostics.stateSummary(state))")
                 switch state {
                 case .ready:
                     guard let port = newListener.port else {
@@ -97,9 +115,11 @@ final class QuickShareAdvertiser: @unchecked Sendable {
                       self.generation == runGeneration, self.listener === newListener else { return }
                 switch change {
                 case .add(let endpoint):
+                    self.diagnostic("receiver Bonjour registered \(self.diagnostics.endpointSummary(endpoint))")
                     self.registeredEndpoints.insert(endpoint)
                     self.publishStateIfReady()
                 case .remove(let endpoint):
+                    self.diagnostic("receiver Bonjour removed \(self.diagnostics.endpointSummary(endpoint))")
                     self.registeredEndpoints.remove(endpoint)
                     if self.registeredEndpoints.isEmpty { self.onStateChanged(.starting) }
                 @unknown default:
@@ -112,11 +132,13 @@ final class QuickShareAdvertiser: @unchecked Sendable {
                     connection.cancel()
                     return
                 }
+                self.diagnostic("receiver incoming TCP \(self.diagnostics.endpointSummary(connection.endpoint))")
                 self.onIncomingConnection(connection)
             }
             newListener.start(queue: queue)
             onStateChanged(.starting)
         } catch {
+            diagnostic("receiver start_failed error=\(QuickShareDiagnostics.errorSummary(error))")
             failLocked("Could not start Quick Share receiver: \(error.localizedDescription)")
         }
     }
@@ -125,6 +147,7 @@ final class QuickShareAdvertiser: @unchecked Sendable {
         let name = try EndpointInfoCodec.encodeServiceName(endpointID: endpointID)
         let info = try QuickShareEndpointInfo(deviceType: .laptop, name: displayName)
         let value = try info.serialize(forTXTRecord: true).quickShareURLSafeBase64EncodedString()
+        diagnostic("receiver advertisement service=\(diagnostics.identifier(name)) deviceType=\(info.deviceType) version=\(info.version) hidden=\(info.isHidden) txtBytes=\(value.utf8.count + 2)")
         let txtRecord = NWTXTRecord(["n": value])
         var service = NWListener.Service(name: name, type: QuickShareEndpointInfo.serviceType, txtRecord: txtRecord)
         // Renaming a Base64 instance would make its endpoint ID undecodable.
@@ -138,11 +161,13 @@ final class QuickShareAdvertiser: @unchecked Sendable {
     }
 
     private func failLocked(_ reason: String) {
+        diagnostic("receiver failed")
         stopInternal()
         onStateChanged(.failed(reason))
     }
 
     private func stopLocked() {
+        diagnostic("receiver stopping port=\(activePort)")
         if listener != nil { onStateChanged(.stopping) }
         stopInternal()
         onStateChanged(.disabled)

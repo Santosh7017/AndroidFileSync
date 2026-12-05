@@ -1086,6 +1086,9 @@ struct ContentView: View {
                             onCopy: { files in fileActionManager.copyToClipboard(files) },
                             onCut: { files in fileActionManager.cutToClipboard(files) },
                             onDownloadFolder: handleFolderDownload,
+                            onDragExport: { items in
+                                AndroidFilePromiseDelegate.providers(for: items, downloadManager: downloadManager)
+                            },
                             onAddToSidebar: { folder in
                                 sidebarManager.addItem(
                                     name: folder.name,

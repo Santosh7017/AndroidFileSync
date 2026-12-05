@@ -8,6 +8,19 @@ enum DecodedQuickShareFrame {
     case progressUpdate
     case cancel
     case other(Sharing_Nearby_V1Frame.FrameType)
+
+    /// Describe control messages without exposing filenames, QR signatures, or payload contents.
+    var diagnosticSummary: String {
+        switch self {
+        case .pairedKeyEncryption(let qrData): return "PAIRED_KEY_ENCRYPTION qrSignaturePresent=\(qrData != nil)"
+        case .pairedKeyResult(let status): return "PAIRED_KEY_RESULT status=\(status)"
+        case .introduction(let attachments, let totalBytes): return "INTRODUCTION files=\(attachments.count) bytes=\(totalBytes)"
+        case .response(let status): return "RESPONSE status=\(status)"
+        case .progressUpdate: return "PROGRESS_UPDATE"
+        case .cancel: return "CANCEL"
+        case .other(let type): return "OTHER type=\(type)"
+        }
+    }
 }
 
 enum QuickShareMetadataCodec {
@@ -110,6 +123,9 @@ enum QuickShareMetadataCodec {
         case .pairedKeyResult:
             guard frame.v1.hasPairedKeyResult else {
                 throw QuickShareCoreError.requiredFieldMissing("v1.pairedKeyResult")
+            }
+            guard frame.v1.pairedKeyResult.hasStatus else {
+                throw QuickShareCoreError.requiredFieldMissing("pairedKeyResult.status")
             }
             return .pairedKeyResult(status: frame.v1.pairedKeyResult.status)
 

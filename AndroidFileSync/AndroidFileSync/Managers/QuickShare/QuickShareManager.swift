@@ -39,11 +39,13 @@ final class QuickShareManager: ObservableObject {
         return false
     }
 
-    private let notificationCoordinator = QuickShareNotificationCoordinator()
+    private let diagnostics = QuickShareDiagnostics(isEnabled: { DiagnosticsControl.isEnabled })
+    private let notificationCoordinator: QuickShareNotificationCoordinator
     private var service: QuickShareService?
     private var hasStarted = false
     private var isShuttingDown = false
     private var scanningUsersCount = 0
+    private var diagnosticsSubscription: AnyCancellable?
 
     // Sleep/network recovery monitoring
     private var wakeObserver: NSObjectProtocol?
@@ -52,6 +54,7 @@ final class QuickShareManager: ObservableObject {
     private var pathMonitor: NWPathMonitor?
     private var lastPathStatus: NWPath.Status?
     private var lastPrimaryInterfaceName: String?
+    private var lastNetworkPathDescription = "not yet observed"
 
     // Throttling & speed calculation per session
     private struct SpeedSample {
@@ -64,9 +67,35 @@ final class QuickShareManager: ObservableObject {
 
     init(settings: QuickShareSettings? = nil) {
         self.settings = settings ?? QuickShareSettings()
+        self.notificationCoordinator = QuickShareNotificationCoordinator(diagnostics: diagnostics)
         self.notificationCoordinator.onConsentAction = { [weak self] sessionID, token, accepted in
             self?.respondToConsent(sessionID: sessionID, token: token, accepted: accepted)
         }
+        diagnosticsSubscription = DiagnosticsControl.shared.$isEnabled
+            .dropFirst()
+            .removeDuplicates()
+            .sink { [weak self] enabled in
+                Task { @MainActor [weak self] in
+                    self?.diagnostics.resetPrivacySession()
+                    if enabled { self?.logDiagnosticSnapshot() }
+                }
+            }
+    }
+
+    private func log(_ message: @autoclosure () -> String, level: LogLevel = .info) {
+        diagnostics.log(message(), to: { AppLogger.log("📡 [QuickShare] \($0)", level: level) })
+    }
+
+    private func logDiagnosticSnapshot() {
+        guard AppLogger.isEnabled else { return }
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
+        let declaredServices = bundle.object(forInfoDictionaryKey: "NSBonjourServices") as? [String] ?? []
+        AppLogger.log("📡 [QuickShare] Diagnostics snapshot app=\(version) build=\(build) macOS=\(ProcessInfo.processInfo.operatingSystemVersionString) bundle=\(bundle.bundleIdentifier ?? "unknown") Bonjour services=\(declaredServices)")
+        AppLogger.log("📡 [QuickShare] \(AppCodeSigning.diagnosticDescription)")
+        log("receiveEnabled=\(settings.isReceiveEnabled) receiverActive=\(isReceivingActive) scanning=\(isScanning) scannerErrorPresent=\(scannerError != nil) receivers=\(discoveredPeers.count) path=\(lastNetworkPathDescription)")
+        service?.logDiagnosticSnapshot()
     }
 
     func startIfNeeded() {
@@ -75,17 +104,24 @@ final class QuickShareManager: ObservableObject {
 
         let bundle = Bundle.main
         let declaredServices = bundle.object(forInfoDictionaryKey: "NSBonjourServices") as? [String] ?? []
-        AppLogger.log("📡 [QuickShare] Starting from \(bundle.bundlePath); Bonjour services=\(declaredServices)")
+        log("service starting Bonjour services=\(declaredServices)")
 
         let initialName = settings.effectiveDeviceName
         let coreService = QuickShareService(
             displayName: initialName,
             configuration: .default,
+            diagnostics: diagnostics,
             destinationDirectoryProvider: {
                 let customPath = UserDefaults.standard.string(forKey: "quickShareSaveDirectoryPath") ?? ""
                 return try Self.validateSaveDirectory(customPath: customPath)
             },
             onEvent: { [weak self] event in
+                // Write diagnostics at their source. UI scheduling and shutdown
+                // must not discard transfer lifecycle records before persistence.
+                if case .diagnosticLog(let message) = event {
+                    AppLogger.log("📡 [QuickShare] \(message)")
+                    return
+                }
                 Task { @MainActor [weak self] in
                     self?.handleCoreEvent(event)
                 }
@@ -109,15 +145,18 @@ final class QuickShareManager: ObservableObject {
         }
 
         installSystemLifecycleMonitors()
+        logDiagnosticSnapshot()
     }
 
     func setReceiveEnabled(_ enabled: Bool) {
+        AppLogger.log("📡 [QuickShare] Receive Files changed enabled=\(enabled)")
         settings.isReceiveEnabled = enabled
         startIfNeeded()
         service?.setReceiveEnabled(enabled, displayName: settings.effectiveDeviceName)
     }
 
     func updateDeviceName(_ newName: String) {
+        log("receiver_name changed custom=\(!newName.isEmpty)")
         settings.customDeviceName = newName
         service?.updateDisplayName(settings.effectiveDeviceName)
     }
@@ -128,17 +167,21 @@ final class QuickShareManager: ObservableObject {
         guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDir),
               isDir.boolValue,
               FileManager.default.isWritableFile(atPath: resolved.path) else {
+            log("save_directory rejected reason=not_writable", level: .warning)
             errorAlertMessage = "The selected folder isn't writable. Please pick another save location."
             return
         }
         settings.saveDirectoryPath = resolved.path
+        log("save_directory changed custom=true")
     }
 
     func resetSaveDirectoryToDownloads() {
         settings.saveDirectoryPath = ""
+        log("save_directory reset_to_downloads")
     }
 
     func setNotificationsEnabled(_ enabled: Bool) {
+        log("notification_setting enabled=\(enabled)")
         settings.notificationsEnabled = enabled
         if enabled {
             notificationCoordinator.configureIfNeeded(requestAuthorization: true)
@@ -148,11 +191,13 @@ final class QuickShareManager: ObservableObject {
     func beginViewDiscovery() {
         startIfNeeded()
         scanningUsersCount += 1
+        log("discovery_view opened users=\(scanningUsersCount)")
         service?.setScanningEnabled(true)
     }
 
     func endViewDiscovery() {
         scanningUsersCount = max(0, scanningUsersCount - 1)
+        log("discovery_view closed users=\(scanningUsersCount)")
         if scanningUsersCount == 0 && !qrStateIsActive {
             service?.setScanningEnabled(false)
         }
@@ -160,16 +205,21 @@ final class QuickShareManager: ObservableObject {
 
     func refreshDiscovery() {
         startIfNeeded()
+        logDiagnosticSnapshot()
+        AppLogger.log("📡 [QuickShare] User requested receiver scan refresh")
         service?.refreshReceivers()
     }
 
     func retryReceiver() {
         startIfNeeded()
+        logDiagnosticSnapshot()
+        AppLogger.log("📡 [QuickShare] User requested discovery restart")
         service?.restartDiscovery()
     }
 
     func stageOutgoingFiles(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
+        log("file_staging requested files=\(urls.count)")
         stagingErrorMessage = nil
 
         let currentStaged = stagedFiles
@@ -178,6 +228,7 @@ final class QuickShareManager: ObservableObject {
             await MainActor.run {
                 switch result {
                 case .failure(let message):
+                    self.log("file_staging rejected reason=invalid_local_files", level: .warning)
                     self.stagingErrorMessage = message
                 case .success(let newFiles):
                     var merged = currentStaged
@@ -186,6 +237,7 @@ final class QuickShareManager: ObservableObject {
                         merged.append(file)
                     }
                     self.stagedFiles = merged
+                    self.log("file_staging completed added=\(merged.count - currentStaged.count) staged=\(merged.count) bytes=\(self.stagedTotalBytes)")
                     if self.qrStateIsActive {
                         self.cancelQRCode()
                     }
@@ -196,12 +248,14 @@ final class QuickShareManager: ObservableObject {
 
     func removeStagedFile(_ file: QuickShareStagedFile) {
         stagedFiles.removeAll { $0.id == file.id }
+        log("file_staging removed staged=\(stagedFiles.count)")
         if qrStateIsActive {
             cancelQRCode()
         }
     }
 
     func clearStagedFiles() {
+        log("file_staging cleared files=\(stagedFiles.count)")
         stagedFiles.removeAll()
         stagingErrorMessage = nil
         if qrStateIsActive {
@@ -213,6 +267,7 @@ final class QuickShareManager: ObservableObject {
         startIfNeeded()
         let urls = stagedFiles.map(\.url)
         guard !urls.isEmpty else {
+            log("send rejected reason=no_staged_files", level: .warning)
             stagingErrorMessage = "Add one or more files before sending."
             return
         }
@@ -221,6 +276,7 @@ final class QuickShareManager: ObservableObject {
             stagedFiles.removeAll()
             stagingErrorMessage = nil
         } catch {
+            log("send preflight_failed error=\(QuickShareDiagnostics.errorSummary(error))", level: .error)
             stagingErrorMessage = error.localizedDescription
         }
     }
@@ -229,6 +285,7 @@ final class QuickShareManager: ObservableObject {
         startIfNeeded()
         let urls = stagedFiles.map(\.url)
         guard !urls.isEmpty else {
+            log("qr creation_rejected reason=no_staged_files", level: .warning)
             stagingErrorMessage = "Add files first to generate a Quick Share QR code."
             return
         }
@@ -236,6 +293,7 @@ final class QuickShareManager: ObservableObject {
         do {
             _ = try service?.startQRSession(for: urls)
         } catch {
+            log("qr setup_failed error=\(QuickShareDiagnostics.errorSummary(error))", level: .error)
             stagingErrorMessage = error.localizedDescription
         }
     }
@@ -247,6 +305,7 @@ final class QuickShareManager: ObservableObject {
     func respondToConsent(sessionID: UUID, token: UUID, accepted: Bool) {
         // Enforce single-use consent strictly on active queue entries
         guard let index = pendingConsentQueue.firstIndex(where: { $0.sessionID == sessionID && $0.consentToken == token }) else {
+            log("consent ignored reason=stale_request", level: .warning)
             notificationCoordinator.dismissConsentNotification(for: sessionID)
             return
         }
@@ -261,10 +320,12 @@ final class QuickShareManager: ObservableObject {
     }
 
     func clearCompletedHistory() {
+        log("transfer_history cleared completed=\(transferItems.filter { $0.isComplete }.count)")
         transferItems.removeAll { $0.isComplete }
     }
 
     func openLocalNetworkSettings() {
+        log("local_network_settings opened")
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
             NSWorkspace.shared.open(url)
         }
@@ -274,6 +335,7 @@ final class QuickShareManager: ObservableObject {
     func shutdownForTermination() {
         guard !isShuttingDown else { return }
         isShuttingDown = true
+        log("application shutdown_requested activeTransfers=\(activeTransfersCount)")
 
         if let wakeObserver {
             NotificationCenter.default.removeObserver(wakeObserver)
@@ -289,6 +351,8 @@ final class QuickShareManager: ObservableObject {
         }
         pathMonitor?.cancel()
         pathMonitor = nil
+        diagnosticsSubscription?.cancel()
+        diagnosticsSubscription = nil
 
         pendingConsentQueue.removeAll()
         notificationCoordinator.clearAllConsentNotifications()
@@ -303,8 +367,8 @@ final class QuickShareManager: ObservableObject {
         switch event {
         case .advertiserStateChanged(let state):
             advertiserState = state
-            if case .failed(let message) = state {
-                AppLogger.log("📡 [QuickShare] Receiver unavailable: \(message)", level: .warning)
+            if case .failed = state {
+                log("receiver unavailable", level: .warning)
             } else if case .advertising(_, let port) = state {
                 AppLogger.log("📡 [QuickShare] Receiver advertised on TCP port \(port).")
             }
@@ -312,14 +376,23 @@ final class QuickShareManager: ObservableObject {
         case .scannerStateChanged(let browsing, let error):
             isScanning = browsing
             scannerError = error
-            if let error {
-                AppLogger.log("📡 [QuickShare] Discovery unavailable: \(error)", level: .warning)
+            if error != nil {
+                log("discovery unavailable", level: .warning)
             }
 
         case .discoveredPeersChanged(let peers):
+            if peers.count != discoveredPeers.count { log("discovery receivers_changed count=\(peers.count)") }
             discoveredPeers = peers
 
         case .qrStateChanged(let state):
+            switch state {
+            case .inactive: log("qr inactive")
+            case .awaitingMatchingReceiver: log("qr waiting_for_receiver")
+            case .matched: log("qr receiver_matched")
+            case .finished: log("qr finished")
+            case .failed: log("qr failed", level: .warning)
+            case .cancelled: log("qr cancelled")
+            }
             qrState = state
             if case .matched = state {
                 stagedFiles.removeAll()
@@ -348,7 +421,7 @@ final class QuickShareManager: ObservableObject {
             updateTransferItem(for: snapshot)
 
         case .diagnosticLog(let msg):
-            AppLogger.log("📡 [QuickShare] \(msg)")
+            log(msg)
         }
     }
 
@@ -362,8 +435,7 @@ final class QuickShareManager: ObservableObject {
         let phaseChanged = previousPhase != snapshot.phase
 
         if phaseChanged {
-            let detail = snapshot.errorMessage.map { "; \($0)" } ?? ""
-            AppLogger.log("📡 [QuickShare] \(snapshot.role.rawValue) session \(sid.uuidString.prefix(8)): \(snapshot.phase.rawValue)\(detail)",
+            log("session=\(sid.uuidString) role=\(snapshot.role.rawValue) phase=\(snapshot.phase.rawValue) errorPresent=\(snapshot.errorMessage != nil)",
                           level: snapshot.phase == .failed ? .warning : .info)
         }
 
@@ -484,7 +556,10 @@ final class QuickShareManager: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let status = path.status
             let primaryIface = path.availableInterfaces.first?.name
+            let description = "status=\(status) interfaces=\(path.availableInterfaces.map { "\($0.name):\($0.type)" }) supportsIPv4=\(path.supportsIPv4) supportsIPv6=\(path.supportsIPv6) expensive=\(path.isExpensive) constrained=\(path.isConstrained)"
             Task { @MainActor [weak self] in
+                self?.lastNetworkPathDescription = description
+                AppLogger.log("📡 [QuickShare] Network path \(description)")
                 self?.handleNetworkPathChange(status: status, primaryInterfaceName: primaryIface)
             }
         }

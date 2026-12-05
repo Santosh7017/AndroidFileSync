@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Owns browser clicks, marquee selection, and keyboard selection together.
 struct FileBrowserKeyboardNavigation: NSViewRepresentable {
@@ -12,6 +13,7 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
     var onOpen: ((Int) -> Void)? = nil
     var onDrag: ((Set<Int>, Int?, Int?) -> Void)? = nil
     var onMarqueeChange: ((CGRect?) -> Void)? = nil
+    var onExport: ((Int) -> [NSFilePromiseProvider])? = nil
 
     func makeNSView(context: Context) -> KeyboardView { KeyboardView() }
 
@@ -29,13 +31,14 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
         view.onOpen = onOpen
         view.onDrag = onDrag
         view.onMarqueeChange = onMarqueeChange
+        view.onExport = onExport
     }
 
     static func dismantleNSView(_ view: KeyboardView, coordinator: ()) {
         view.removeMonitor()
     }
 
-    final class KeyboardView: NSView {
+    final class KeyboardView: NSView, NSDraggingSource {
         var isGrid = false
         var isEnabled = true
         var itemFrames: [Int: CGRect] = [:]
@@ -45,12 +48,15 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
         var onOpen: ((Int) -> Void)?
         var onDrag: ((Set<Int>, Int?, Int?) -> Void)?
         var onMarqueeChange: ((CGRect?) -> Void)?
+        var onExport: ((Int) -> [NSFilePromiseProvider])?
         private var monitor: Any?
         private var dragOrigin: CGPoint?
         private var dragAnchor: Int?
         private var dragBaseSelection: Set<Int> = []
         private var didDrag = false
         private var pendingOpenIndex: Int?
+        private var pendingSelectionIndex: Int?
+        private var isExporting = false
 
         override var acceptsFirstResponder: Bool { true }
         override var isFlipped: Bool { true }
@@ -73,6 +79,7 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
             monitor = nil
             dragOrigin = nil
             pendingOpenIndex = nil
+            pendingSelectionIndex = nil
         }
 
         private func tableView() -> NSTableView? {
@@ -100,6 +107,7 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
             guard isEnabled, let window, window.isKeyWindow,
                   event.window == nil || event.window === window,
                   NSApp.modalWindow == nil, window.attachedSheet == nil else { return event }
+            guard !isExporting else { return event }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             let point = convert(event.locationInWindow, from: nil)
 
@@ -123,13 +131,37 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
                 didDrag = false
                 pendingOpenIndex = event.clickCount == 2 && flags.intersection([.shift, .command, .option, .control]).isEmpty
                     ? index : nil
-                onClick?(index, flags)
+                // Preserve a multi-selection until release so dragging any
+                // selected item exports the whole selection.
+                pendingSelectionIndex = index.flatMap {
+                    selectedIndexes.contains($0) && flags.intersection([.shift, .command]).isEmpty ? $0 : nil
+                }
+                if pendingSelectionIndex == nil { onClick?(index, flags) }
                 return nil
             }
             if event.type == .leftMouseDragged, let origin = dragOrigin {
                 guard didDrag || hypot(point.x - origin.x, point.y - origin.y) > 3 else { return nil }
                 didDrag = true
                 pendingOpenIndex = nil
+                pendingSelectionIndex = nil
+                if let index = dragAnchor, let providers = onExport?(index), !providers.isEmpty {
+                    let items = providers.enumerated().map { offset, provider in
+                        let item = NSDraggingItem(pasteboardWriter: provider)
+                        let icon = NSWorkspace.shared.icon(for: UTType(provider.fileType) ?? .item)
+                        item.setDraggingFrame(
+                            CGRect(x: origin.x + CGFloat(offset) * 4, y: origin.y - 16,
+                                   width: 32, height: 32), contents: icon
+                        )
+                        return item
+                    }
+                    dragOrigin = nil
+                    onMarqueeChange?(nil)
+                    isExporting = true
+                    let session = beginDraggingSession(with: items, event: event, source: self)
+                    session.draggingFormation = .pile
+                    session.animatesToStartingPositionsOnCancelOrFail = true
+                    return nil
+                }
                 let rectangle = CGRect(x: min(origin.x, point.x), y: min(origin.y, point.y),
                                        width: max(abs(point.x - origin.x), 1), height: max(abs(point.y - origin.y), 1))
                 let itemFrames = frames()
@@ -156,6 +188,8 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
                 }
                 dragOrigin = nil
                 pendingOpenIndex = nil
+                if let index = pendingSelectionIndex { onClick?(index, flags) }
+                pendingSelectionIndex = nil
                 onMarqueeChange?(nil)
                 window.makeFirstResponder(self)
                 if let openIndex { onOpen?(openIndex) }
@@ -175,6 +209,19 @@ struct FileBrowserKeyboardNavigation: NSViewRepresentable {
             }
             if let row = onMove?(direction, flags), !isGrid { tableView()?.scrollRowToVisible(row) }
             return nil
+        }
+
+        func draggingSession(_ session: NSDraggingSession,
+                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .outsideApplication ? .copy : []
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                             operation: NSDragOperation) {
+            isExporting = false
+            dragOrigin = nil
+            pendingOpenIndex = nil
+            pendingSelectionIndex = nil
         }
     }
 }

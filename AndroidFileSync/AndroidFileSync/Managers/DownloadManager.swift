@@ -486,8 +486,11 @@ class DownloadManager: ObservableObject {
         fileName: String,
         fileSize: UInt64,
         to localPath: String,
-        retryCount: Int = 0
+        retryCount: Int = 0,
+        deviceSerial: String? = nil,
+        transferID: String? = nil
     ) async throws {
+        let transferKey = transferID ?? devicePath
         
         // Initialize progress
         let progress = DownloadProgress(
@@ -500,7 +503,7 @@ class DownloadManager: ObservableObject {
         
         // Add to UI on main thread and start timer
         await MainActor.run {
-            internalActiveDownloads[devicePath] = progress
+            internalActiveDownloads[transferKey] = progress
             if !isBatchDownloading {
                 activeDownloads = internalActiveDownloads
             }
@@ -513,48 +516,46 @@ class DownloadManager: ObservableObject {
         // Create and store the task for cancellation
         let downloadTask = Task.detached { [weak self] in
             guard let self = self else { return }
+            var transferredBytes: UInt64 = 0
             
             let progressStream = ADBManager.pullFileWithProgress(
                 devicePath: devicePath,
-                localPath: localPath
+                localPath: localPath,
+                deviceSerial: deviceSerial
             )
             
             do {
                 // Consume stream and update background storage
                 for try await (bytesTransferred, speed) in progressStream {
                     // Check for cancellation
-                    if Task.isCancelled {
-                        print("🛑 Download cancelled: \(fileName)")
-                        return
-                    }
+                    try Task.checkCancellation()
+                    transferredBytes = bytesTransferred
                     
                     self.progressLock.lock()
-                    self.backgroundProgress[devicePath] = (bytesTransferred, speed)
+                    self.backgroundProgress[transferKey] = (bytesTransferred, speed)
                     self.progressLock.unlock()
                 }
+                try Task.checkCancellation()
             } catch {
-                await self.markDownloadFailed(devicePath: devicePath, error: error)
+                await self.markDownloadFailed(devicePath: transferKey, error: error)
                 throw error
-            }
-            
-            // Check for cancellation before marking complete
-            if Task.isCancelled {
-                return
             }
             
             // Clear background progress
             self.progressLock.lock()
-            self.backgroundProgress.removeValue(forKey: devicePath)
+            self.backgroundProgress.removeValue(forKey: transferKey)
             self.progressLock.unlock()
             
             // Preserve Android file timestamp as macOS creation date
             self.preserveTimestamp(at: localPath)
+            let completedBytes = fileSize > 0 ? fileSize : transferredBytes
             
             // Mark complete on main thread
             await MainActor.run {
-                self.internalActiveDownloads[devicePath]?.isComplete = true
-                self.internalActiveDownloads[devicePath]?.bytesTransferred = fileSize
-                self.internalActiveDownloads[devicePath]?.transferSpeed = 0
+                self.internalActiveDownloads[transferKey]?.isComplete = true
+                self.internalActiveDownloads[transferKey]?.bytesTransferred = completedBytes
+                self.internalActiveDownloads[transferKey]?.totalBytes = completedBytes
+                self.internalActiveDownloads[transferKey]?.transferSpeed = 0
                 if !self.isBatchDownloading {
                     self.activeDownloads = self.internalActiveDownloads
                 }
@@ -569,9 +570,9 @@ class DownloadManager: ObservableObject {
                 await MainActor.run {
                     guard let self = self else { return }
                     if self.isBatchDownloading {
-                        self.pendingRemovals.insert(devicePath)
+                        self.pendingRemovals.insert(transferKey)
                     } else {
-                        self.internalActiveDownloads.removeValue(forKey: devicePath)
+                        self.internalActiveDownloads.removeValue(forKey: transferKey)
                         self.activeDownloads = self.internalActiveDownloads
                         self.stopTimerIfNeeded()
                     }
@@ -588,16 +589,19 @@ class DownloadManager: ObservableObject {
         
         // Store the task for cancellation
         taskLock.lock()
-        activeTasks[devicePath] = downloadTask
+        activeTasks[transferKey] = downloadTask
         taskLock.unlock()
-        
-        // Wait for completion
-        try await downloadTask.value
-        
-        // Clean up task reference
-        taskLock.lock()
-        activeTasks.removeValue(forKey: devicePath)
-        taskLock.unlock()
+
+        defer {
+            taskLock.lock()
+            activeTasks.removeValue(forKey: transferKey)
+            taskLock.unlock()
+        }
+        try await withTaskCancellationHandler {
+            try await downloadTask.value
+        } onCancel: {
+            downloadTask.cancel()
+        }
     }
     
     // MARK: - Parallel Download Support

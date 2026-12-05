@@ -10,6 +10,7 @@ struct QuickShareView: View {
     @ObservedObject private var settings: QuickShareSettings
 
     @State private var showSettingsPopover = false
+    @State private var showReportIssuePopover = false
     @State private var isDropTargeted = false
 
     init(quickShareManager: QuickShareManager) {
@@ -72,6 +73,16 @@ struct QuickShareView: View {
             }
 
             Spacer()
+
+            Button {
+                showReportIssuePopover.toggle()
+            } label: {
+                Label("Report Issue", systemImage: "exclamationmark.bubble")
+            }
+            .buttonStyle(.bordered)
+            .popover(isPresented: $showReportIssuePopover, arrowEdge: .bottom) {
+                ReportIssuePopoverView(diagnosticsControl: DiagnosticsControl.shared)
+            }
 
             Button {
                 showSettingsPopover.toggle()
