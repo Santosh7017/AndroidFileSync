@@ -29,11 +29,6 @@ let package = Package(
                 .product(name: "ASN1", package: "ASN1")
             ],
             path: "Sources/QuickShareCore"
-        ),
-        .testTarget(
-            name: "QuickShareCoreTests",
-            dependencies: ["QuickShareCore"],
-            path: "Tests/QuickShareCoreTests"
         )
     ]
 )

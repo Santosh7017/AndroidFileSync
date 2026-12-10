@@ -125,7 +125,7 @@ cd AndroidFileSync
 open AndroidFileSync/AndroidFileSync.xcodeproj
 ```
 
-Press `⌘R` in Xcode to build and run. To create a distributable DMG, run the script:
+Select the **AndroidFileSync** scheme and **My Mac**. In the app target’s **Signing & Capabilities**, select your own Apple development team, then press `⌘R` to build and run. To create a distributable DMG, run the script:
 
 ```bash
 ./AndroidFileSync/build-dmg.sh

@@ -112,9 +112,6 @@
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		4581BF032ED0772200D2F9EC /* AndroidFileSync */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
-			exceptions = (
-				4581BF0A2ED0772200D2F9EC /* Exceptions for "AndroidFileSync" folder in "AndroidFileSync" target */,
-			);
 			path = AndroidFileSync;
 			sourceTree = "<group>";
 		};
@@ -172,6 +169,9 @@
 			buildRules = (
 			);
 			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4581BF032ED0772200D2F9EC /* AndroidFileSync */,
 			);
 			name = AndroidFileSync;
 			packageProductDependencies = (

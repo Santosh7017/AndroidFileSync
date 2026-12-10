@@ -94,5 +94,5 @@ __pycache__/
 
 # Temp directories
 .tmp/
-AndroidFileSync/tests/test-storage-access.sh
+AndroidFileSync/tests/
 AndroidFileSync/Packages/QuickShareCore/Tests/
