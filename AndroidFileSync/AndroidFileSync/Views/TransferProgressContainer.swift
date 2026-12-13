@@ -148,10 +148,10 @@ struct TransferProgressContainer: View {
     private func getTransferItems() -> [TransferItemData] {
         var items: [TransferItemData] = []
         
-        // Add downloads (use devicePath as stable ID)
-        for download in downloadManager.activeDownloads.values {
+        // Separate simultaneous exports of the same Android path.
+        for (transferID, download) in downloadManager.activeDownloads {
             items.append(TransferItemData(
-                id: "download_\(download.devicePath)",
+                id: "download_\(transferID)",
                 fileName: download.fileName,
                 progress: download.progress,
                 percentage: download.progressPercentage,

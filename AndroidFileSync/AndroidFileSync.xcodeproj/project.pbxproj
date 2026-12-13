@@ -63,6 +63,7 @@
 				Models/Models.swift,
 				Models/QuickShareModels.swift,
 				Resources/adb,
+				Utilities/AndroidFilePromiseDelegate.swift,
 				Utilities/AppCodeSigning.swift,
 				Utilities/CommandProcess.swift,
 				Utilities/ConflictDialog.swift,
