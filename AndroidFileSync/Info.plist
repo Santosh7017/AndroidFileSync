@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>AFSQuickShareDiagnosticsRevision</key>
+	<integer>3</integer>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>AndroidFileSync uses your local network to discover, pair with, and transfer files to your Android devices over Wi-Fi.</string>
 	<key>NSBonjourServices</key>

@@ -73,6 +73,22 @@ fi
 APP_PATH="$DMG_DIR/$APP_NAME.app"
 ditto --norsrc --noextattr --noqtn --noacl "$AFS_BUILT_APP" "$APP_PATH"
 
+# Verify the staged bundle, rather than trusting a version label or stale
+# package cache. Both the plist and linked QuickShareCore must carry revision 3.
+AFS_QUICKSHARE_REVISION=$(/usr/libexec/PlistBuddy -c 'Print :AFSQuickShareDiagnosticsRevision' "$APP_PATH/Contents/Info.plist")
+if [ "$AFS_QUICKSHARE_REVISION" != "3" ]; then
+    echo "❌ Built app is missing Quick Share diagnostics revision 3." >&2
+    exit 1
+fi
+AFS_QUICKSHARE_CODE_IMAGE="$APP_PATH/Contents/MacOS/$APP_NAME"
+if [ -f "$APP_PATH/Contents/MacOS/$APP_NAME.debug.dylib" ]; then
+    AFS_QUICKSHARE_CODE_IMAGE="$APP_PATH/Contents/MacOS/$APP_NAME.debug.dylib"
+fi
+if ! strings "$AFS_QUICKSHARE_CODE_IMAGE" | grep -F 'quickshare-diagnostics-v3' > /dev/null; then
+    echo "❌ Built app links an outdated Quick Share implementation." >&2
+    exit 1
+fi
+
 # Copy bundled ADB to app Resources
 echo "📦 Bundling ADB executable..."
 mkdir -p "$APP_PATH/Contents/Resources"

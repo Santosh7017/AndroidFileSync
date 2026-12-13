@@ -14,16 +14,30 @@ final class QuickShareAdvertiser: @unchecked Sendable {
 
     private let onStateChanged: @Sendable (QuickShareAdvertiserState) -> Void
     private let onIncomingConnection: @Sendable (NWConnection) -> Void
+    private let diagnostics: QuickShareDiagnostics
+    private let onDiagnostic: @Sendable (String) -> Void
 
     init(
         displayName: String,
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
         onStateChanged: @escaping @Sendable (QuickShareAdvertiserState) -> Void,
-        onIncomingConnection: @escaping @Sendable (NWConnection) -> Void
+        onIncomingConnection: @escaping @Sendable (NWConnection) -> Void,
+        onDiagnostic: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.displayName = displayName
         self.onStateChanged = onStateChanged
         self.onIncomingConnection = onIncomingConnection
+        self.diagnostics = diagnostics
+        self.onDiagnostic = onDiagnostic
         queue.setSpecific(key: queueKey, value: true)
+    }
+
+    private func diagnostic(_ message: @autoclosure () -> String) { diagnostics.log(message(), to: onDiagnostic) }
+
+    func logDiagnosticSnapshot() {
+        queue.async { [self] in
+            diagnostic("receiver snapshot listenerPresent=\(listener != nil) port=\(activePort) registrations=\(registeredEndpoints.count)")
+        }
     }
 
     func start(displayName: String? = nil) {
@@ -58,6 +72,7 @@ final class QuickShareAdvertiser: @unchecked Sendable {
 
     private func beginListening() {
         dispatchPrecondition(condition: .onQueue(queue))
+        diagnostic("receiver starting Bonjour type=\(QuickShareEndpointInfo.serviceType)")
         if let problem = QuickShareDiscoverySupport.configurationError(in: Bundle.main.infoDictionary ?? [:]) {
             onStateChanged(.failed(problem))
             return
@@ -76,6 +91,7 @@ final class QuickShareAdvertiser: @unchecked Sendable {
             newListener.stateUpdateHandler = { [weak self, weak newListener] state in
                 guard let self, let newListener,
                       self.generation == runGeneration, self.listener === newListener else { return }
+                self.diagnostic("receiver listener state=\(QuickShareDiagnostics.stateSummary(state))")
                 switch state {
                 case .ready:
                     guard let port = newListener.port else {
@@ -97,9 +113,11 @@ final class QuickShareAdvertiser: @unchecked Sendable {
                       self.generation == runGeneration, self.listener === newListener else { return }
                 switch change {
                 case .add(let endpoint):
+                    self.diagnostic("receiver Bonjour registered \(self.diagnostics.endpointSummary(endpoint))")
                     self.registeredEndpoints.insert(endpoint)
                     self.publishStateIfReady()
                 case .remove(let endpoint):
+                    self.diagnostic("receiver Bonjour removed \(self.diagnostics.endpointSummary(endpoint))")
                     self.registeredEndpoints.remove(endpoint)
                     if self.registeredEndpoints.isEmpty { self.onStateChanged(.starting) }
                 @unknown default:
@@ -112,11 +130,13 @@ final class QuickShareAdvertiser: @unchecked Sendable {
                     connection.cancel()
                     return
                 }
+                self.diagnostic("receiver incoming TCP \(self.diagnostics.endpointSummary(connection.endpoint))")
                 self.onIncomingConnection(connection)
             }
             newListener.start(queue: queue)
             onStateChanged(.starting)
         } catch {
+            diagnostic("receiver start_failed error=\(QuickShareDiagnostics.errorSummary(error))")
             failLocked("Could not start Quick Share receiver: \(error.localizedDescription)")
         }
     }
@@ -143,6 +163,7 @@ final class QuickShareAdvertiser: @unchecked Sendable {
     }
 
     private func stopLocked() {
+        diagnostic("receiver stopping port=\(activePort)")
         if listener != nil { onStateChanged(.stopping) }
         stopInternal()
         onStateChanged(.disabled)

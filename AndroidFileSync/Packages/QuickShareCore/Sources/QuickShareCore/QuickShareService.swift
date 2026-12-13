@@ -6,6 +6,7 @@ public final class QuickShareService: @unchecked Sendable {
     private let lock = NSLock()
     private let configuration: QuickShareConfiguration
     private let fileStore: ReceivedFileStore
+    private let diagnostics: QuickShareDiagnostics
 
     private var advertiser: QuickShareAdvertiser?
     private var scanner: QuickShareScanner?
@@ -30,23 +31,48 @@ public final class QuickShareService: @unchecked Sendable {
         displayName: String = Host.current().localizedName ?? "Mac",
         configuration: QuickShareConfiguration = .default,
         fileStore: ReceivedFileStore = ReceivedFileStore(),
+        diagnostics: QuickShareDiagnostics = QuickShareDiagnostics(),
         destinationDirectoryProvider: @escaping @Sendable () throws -> URL = { try ReceivedFileStore.defaultDownloadsDirectory() },
         onEvent: @escaping @Sendable (QuickShareEvent) -> Void
     ) {
         self.displayName = displayName.isEmpty ? "Mac" : displayName
         self.configuration = configuration
         self.fileStore = fileStore
+        self.diagnostics = diagnostics
         self.destinationDirectoryProvider = destinationDirectoryProvider
         self.onEvent = onEvent
     }
 
+    private func diagnostic(_ message: @autoclosure () -> String) {
+        diagnostics.log(message(), to: { [onEvent] in onEvent(.diagnosticLog($0)) })
+    }
+
+    public func logDiagnosticSnapshot() {
+        guard diagnostics.isEnabled else { return }
+        lock.lock()
+        let receiving = receiveEnabled
+        let scanning = scanningEnabled
+        let adv = advertiser
+        let scn = scanner
+        let sessions = Array(activeSessions.values)
+        let qr = activeQRSession != nil
+        lock.unlock()
+        diagnostic("core snapshot marker=\(QuickShareDiagnostics.buildMarker) revision=\(QuickShareDiagnostics.revision) receiveEnabled=\(receiving) scanningEnabled=\(scanning) qrActive=\(qr) activeSessions=\(sessions.count) transport=wifiLan")
+        adv?.logDiagnosticSnapshot()
+        scn?.logDiagnosticSnapshot()
+        for session in sessions { session.logDiagnosticSnapshot() }
+    }
+
     public func cleanupStaleTemporaryFiles() -> Int {
-        fileStore.cleanupStaleTemporaryFiles()
+        let count = fileStore.cleanupStaleTemporaryFiles()
+        diagnostic("temporary_file_cleanup completed removed=\(count)")
+        return count
     }
 
     // MARK: - Receive / Advertising
 
     public func setReceiveEnabled(_ enabled: Bool, displayName: String? = nil) {
+        diagnostic("receive_setting enabled=\(enabled)")
         lock.lock()
         if let displayName, !displayName.isEmpty {
             self.displayName = displayName
@@ -73,6 +99,7 @@ public final class QuickShareService: @unchecked Sendable {
     }
 
     public func updateDisplayName(_ newName: String) {
+        diagnostic("receiver_name changed")
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         let effective = trimmed.isEmpty ? (Host.current().localizedName ?? "Mac") : trimmed
         lock.lock()
@@ -83,6 +110,7 @@ public final class QuickShareService: @unchecked Sendable {
     }
 
     public func updateDestinationDirectoryProvider(_ provider: @escaping @Sendable () throws -> URL) {
+        diagnostic("destination_provider changed")
         lock.lock()
         destinationDirectoryProvider = provider
         lock.unlock()
@@ -91,6 +119,7 @@ public final class QuickShareService: @unchecked Sendable {
     // MARK: - Scanning / Discovery
 
     public func setScanningEnabled(_ enabled: Bool) {
+        diagnostic("discovery_setting enabled=\(enabled)")
         lock.lock()
         guard enabled != scanningEnabled else {
             lock.unlock()
@@ -116,6 +145,7 @@ public final class QuickShareService: @unchecked Sendable {
 
     /// Refresh send targets without withdrawing or replacing the Mac receiver.
     public func refreshReceivers() {
+        diagnostic("discovery refresh_requested")
         lock.lock()
         let scanning = scanningEnabled
         let scn = scanner
@@ -129,6 +159,7 @@ public final class QuickShareService: @unchecked Sendable {
 
     /// Retry enabled discovery without changing preferences or canceling transfers.
     public func restartDiscovery() {
+        diagnostic("discovery restart_requested")
         lock.lock()
         let receiving = receiveEnabled
         let scanning = scanningEnabled
@@ -148,6 +179,7 @@ public final class QuickShareService: @unchecked Sendable {
     }
 
     public func submitInboundConsent(sessionID: UUID, token: UUID, accepted: Bool) {
+        diagnostic("session=\(sessionID.uuidString) consent submitted accepted=\(accepted)")
         lock.lock()
         let session = activeSessions[sessionID]
         lock.unlock()
@@ -155,6 +187,7 @@ public final class QuickShareService: @unchecked Sendable {
     }
 
     public func cancelSession(sessionID: UUID) {
+        diagnostic("session=\(sessionID.uuidString) cancellation requested")
         lock.lock()
         let session = activeSessions[sessionID]
         lock.unlock()
@@ -165,6 +198,7 @@ public final class QuickShareService: @unchecked Sendable {
 
     @discardableResult
     public func sendFiles(_ urls: [URL], toPeerID peerID: String) throws -> UUID {
+        diagnostic("send requested files=\(urls.count) peer=\(diagnostics.identifier(peerID))")
         lock.lock()
         let scn = scanner
         let currentQR = activeQRSession
@@ -179,6 +213,7 @@ public final class QuickShareService: @unchecked Sendable {
 
     @discardableResult
     public func startQRSession(for urls: [URL]) throws -> (generation: UUID, url: String) {
+        diagnostic("qr creation_requested files=\(urls.count)")
         // Validate urls first before generating QR code (catches folders or missing files immediately)
         let (_, preflightHandles, _) = try OutgoingTransferHandler.prepareAttachments(urls: urls, configuration: configuration)
         for item in preflightHandles { try? item.handle.close() }
@@ -207,10 +242,12 @@ public final class QuickShareService: @unchecked Sendable {
         (scn ?? ensureScanner()).setQRSession(qrSession, allowHidden: allowHidden)
 
         onEvent(.qrStateChanged(.awaitingMatchingReceiver(generation: generation, url: qrURL)))
+        diagnostic("qr created generation=\(generation.uuidString) lifetime=\(configuration.qrSessionTimeout)s")
         return (generation, qrURL)
     }
 
     public func cancelQRSession() {
+        diagnostic("qr cancellation_requested")
         lock.lock()
         let oldGen = activeQRSession?.generation
         qrSessionTimer?.cancel()
@@ -230,6 +267,7 @@ public final class QuickShareService: @unchecked Sendable {
 
     /// Graceful synchronous/bounded shutdown of discovery, QR state, and all active sessions.
     public func shutdown() {
+        diagnostic("service shutdown_requested")
         lock.lock()
         receiveEnabled = false
         scanningEnabled = false
@@ -261,6 +299,7 @@ public final class QuickShareService: @unchecked Sendable {
         }
         let created = QuickShareAdvertiser(
             displayName: initialName,
+            diagnostics: diagnostics,
             onStateChanged: { [weak self] state in
                 guard let self else { return }
                 self.lock.lock()
@@ -278,7 +317,8 @@ public final class QuickShareService: @unchecked Sendable {
             },
             onIncomingConnection: { [weak self] connection in
                 self?.acceptInboundConnection(connection)
-            }
+            },
+            onDiagnostic: { [weak self] message in self?.diagnostic(message) }
         )
         advertiser = created
         return created
@@ -291,6 +331,7 @@ public final class QuickShareService: @unchecked Sendable {
             return existing
         }
         let created = QuickShareScanner(
+            diagnostics: diagnostics,
             onPeersChanged: { [weak self] peers in
                 self?.onEvent(.discoveredPeersChanged(peers))
             },
@@ -301,7 +342,7 @@ public final class QuickShareService: @unchecked Sendable {
                 self?.handleQRMatch(peer: peer, generation: generation)
             },
             onDiagnostic: { [weak self] message in
-                self?.onEvent(.diagnosticLog(message))
+                self?.diagnostic(message)
             }
         )
         scanner = created
@@ -317,6 +358,7 @@ public final class QuickShareService: @unchecked Sendable {
         lock.unlock()
 
         guard allowed else {
+            diagnostic("inbound rejected reason=receiving_disabled")
             connection.cancel()
             return
         }
@@ -326,7 +368,11 @@ public final class QuickShareService: @unchecked Sendable {
         let transport = LengthPrefixedConnection(
             connection: connection,
             queue: sessionQueue,
-            maxFrameLength: configuration.maxFrameLength
+            maxFrameLength: configuration.maxFrameLength,
+            diagnostics: diagnostics,
+            onDiagnostic: { [weak self] message in
+                self?.diagnostic("session=\(sessionID.uuidString) role=inbound: \(message)")
+            }
         )
 
         let session = QuickShareSession(
@@ -334,6 +380,7 @@ public final class QuickShareService: @unchecked Sendable {
             role: .inbound,
             queue: sessionQueue,
             configuration: configuration,
+            diagnostics: diagnostics,
             transport: transport,
             localEndpointID: advEndpoint,
             localDisplayName: resolvedName,
@@ -369,6 +416,7 @@ public final class QuickShareService: @unchecked Sendable {
         lock.unlock()
 
         onEvent(.qrStateChanged(.matched(generation: generation, peerName: peer.displayName)))
+        diagnostic("qr matched generation=\(generation.uuidString) peer=\(diagnostics.identifier(peer.id))")
 
         do {
             let sessionID = try sendFilesWithExplicitQR(urls, toPeer: peer, qrSession: currentQR)
@@ -376,6 +424,7 @@ public final class QuickShareService: @unchecked Sendable {
             qrGenerationToSendSession[sessionID] = generation
             lock.unlock()
         } catch {
+            diagnostic("qr send_failed error=\(QuickShareDiagnostics.errorSummary(error))")
             lock.lock()
             if activeQRSession?.generation == generation {
                 activeQRSession = nil
@@ -423,18 +472,22 @@ public final class QuickShareService: @unchecked Sendable {
             label: "com.androidfilesync.quickshare.outbound.\(UUID().uuidString.prefix(8))",
             qos: .utility
         )
+        let sessionID = UUID()
         let transport = LengthPrefixedConnection(
             connection: nwConnection,
             queue: sessionQueue,
-            maxFrameLength: configuration.maxFrameLength
+            maxFrameLength: configuration.maxFrameLength,
+            diagnostics: diagnostics,
+            onDiagnostic: { [weak self] message in self?.diagnostic("session=\(sessionID.uuidString) role=outbound: \(message)") }
         )
 
-        let sessionID = UUID()
+        diagnostic("session=\(sessionID.uuidString) outbound target=\(diagnostics.endpointSummary(endpoint)) deviceType=\(peer.deviceType) files=\(attachments.count) bytes=\(totalBytes) qrMatched=\(qrSession != nil)")
         let session = QuickShareSession(
             id: sessionID,
             role: .outbound,
             queue: sessionQueue,
             configuration: configuration,
+            diagnostics: diagnostics,
             transport: transport,
             localEndpointID: advEndpoint ?? EndpointInfoCodec.generateEndpointID(),
             localDisplayName: resolvedName,
@@ -511,6 +564,7 @@ public final class QuickShareService: @unchecked Sendable {
         lock.unlock()
 
         scn?.setQRSession(nil, allowHidden: configuration.allowHiddenQRReceivers)
+        diagnostic("qr expired generation=\(generation.uuidString)")
         onEvent(.qrStateChanged(.failed(generation: generation, reason: "QR code timed out before a matching phone appeared.")))
     }
 
