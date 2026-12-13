@@ -13,7 +13,9 @@ enum NearbyConnectionsCodec {
         let info = try QuickShareEndpointInfo(deviceType: .laptop, name: displayName)
         var req = Location_Nearby_Connections_ConnectionRequestFrame()
         req.endpointID = endpointID
-        req.endpointName = displayName
+        req.endpointName = QuickShareEndpointInfo.truncateUTF8PreservingBoundaries(
+            displayName, maxBytes: QuickShareEndpointInfo.maxDeviceNameByteCount
+        )
         req.endpointInfo = try info.serialize(forTXTRecord: false)
         req.mediums = [.wifiLan]
 
