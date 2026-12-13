@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum DecodedQuickShareFrame {
     case pairedKeyEncryption(qrCodeHandshakeData: Data?)
@@ -8,9 +9,48 @@ enum DecodedQuickShareFrame {
     case progressUpdate
     case cancel
     case other(Sharing_Nearby_V1Frame.FrameType)
+
+    var diagnosticSummary: String {
+        switch self {
+        case .pairedKeyEncryption(let qr): return "PAIRED_KEY_ENCRYPTION qrSignaturePresent=\(qr != nil)"
+        case .pairedKeyResult(let status): return "PAIRED_KEY_RESULT status=\(status)"
+        case .introduction(let files, let bytes): return "INTRODUCTION files=\(files.count) bytes=\(bytes)"
+        case .response(let status): return "RESPONSE status=\(status)"
+        case .progressUpdate: return "PROGRESS_UPDATE"
+        case .cancel: return "CANCEL"
+        case .other(let type): return "OTHER type=\(type)"
+        }
+    }
 }
 
 enum QuickShareMetadataCodec {
+    /// A fresh, unregistered identity key provides a structurally valid DER
+    /// signature. It does not authenticate a Google contact or grant consent.
+    /// QR auto-accept proof is a separate 64-byte P1363 signature.
+    static func makePairedKeyEncryption(
+        authenticationToken: Data,
+        role: QuickShareSessionRole,
+        qrCodeHandshakeData: Data? = nil,
+        signingKey: P256.Signing.PrivateKey? = nil
+    ) throws -> Data {
+        guard authenticationToken.count == 32 else {
+            throw QuickShareCoreError.cryptographicError("Paired-key authentication token must contain 32 bytes")
+        }
+        let key = signingKey ?? P256.Signing.PrivateKey()
+        let challenge = Data([role == .outbound ? 0x01 : 0x02]) + authenticationToken
+        var paired = Sharing_Nearby_PairedKeyEncryptionFrame()
+        paired.secretIDHash = try Data.secureRandomBytes(count: 6)
+        paired.signedData = try key.signature(for: challenge).derRepresentation
+        if let proof = qrCodeHandshakeData { paired.qrCodeHandshakeData = proof }
+        var frame = Sharing_Nearby_Frame()
+        frame.version = .v1
+        frame.v1.type = .pairedKeyEncryption
+        frame.v1.pairedKeyEncryption = paired
+        return try frame.serializedData()
+    }
+
+    /// Legacy unverified peer fixture/compatibility packet. Active sessions use
+    /// the authentication-token overload above instead of random signature data.
     static func makePairedKeyEncryption(qrCodeHandshakeData: Data? = nil) throws -> Data {
         var paired = Sharing_Nearby_PairedKeyEncryptionFrame()
         paired.secretIDHash = try Data.secureRandomBytes(count: 6)

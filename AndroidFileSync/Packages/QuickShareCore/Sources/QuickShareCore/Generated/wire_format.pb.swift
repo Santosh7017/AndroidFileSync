@@ -1234,6 +1234,7 @@ struct Sharing_Nearby_PairedKeyResultFrame {
     case success // = 1
     case fail // = 2
     case unable // = 3
+    case shouldProvision // = 4
 
     init() {
       self = .unknown
@@ -1245,6 +1246,7 @@ struct Sharing_Nearby_PairedKeyResultFrame {
       case 1: self = .success
       case 2: self = .fail
       case 3: self = .unable
+      case 4: self = .shouldProvision
       default: return nil
       }
     }
@@ -1255,6 +1257,7 @@ struct Sharing_Nearby_PairedKeyResultFrame {
       case .success: return 1
       case .fail: return 2
       case .unable: return 3
+      case .shouldProvision: return 4
       }
     }
 
@@ -2488,6 +2491,7 @@ extension Sharing_Nearby_PairedKeyResultFrame.Status: SwiftProtobuf._ProtoNamePr
     1: .same(proto: "SUCCESS"),
     2: .same(proto: "FAIL"),
     3: .same(proto: "UNABLE"),
+    4: .same(proto: "SHOULD_PROVISION"),
   ]
 }
 

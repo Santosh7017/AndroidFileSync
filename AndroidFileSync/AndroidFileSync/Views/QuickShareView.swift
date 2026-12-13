@@ -10,6 +10,7 @@ struct QuickShareView: View {
     @ObservedObject private var settings: QuickShareSettings
 
     @State private var showSettingsPopover = false
+    @State private var showReportIssuePopover = false
     @State private var isDropTargeted = false
 
     init(quickShareManager: QuickShareManager) {
@@ -72,6 +73,14 @@ struct QuickShareView: View {
             }
 
             Spacer()
+
+            Button { showReportIssuePopover.toggle() } label: {
+                Label("Report Issue", systemImage: "exclamationmark.bubble")
+            }
+            .buttonStyle(.bordered)
+            .popover(isPresented: $showReportIssuePopover, arrowEdge: .bottom) {
+                ReportIssuePopoverView(diagnosticsControl: DiagnosticsControl.shared)
+            }
 
             Button {
                 showSettingsPopover.toggle()
@@ -348,7 +357,7 @@ struct QuickShareView: View {
             HStack {
                 Image(systemName: "qrcode")
                     .foregroundStyle(.teal)
-                Text("Samsung / QR Send")
+                Text("QR Send")
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
             }
@@ -356,12 +365,12 @@ struct QuickShareView: View {
             switch quickShareManager.qrState {
             case .inactive, .finished, .cancelled, .failed:
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Stage files above, then show a one-time QR code to wake Quick Share discovery on your Samsung phone.")
+                    Text("Add files above, then scan the QR code with your phone's camera or Quick Share scanner.")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    Text("Note: Hidden-visibility QR receivers remain gated until verified; keep device visibility public/nearby when scanning.")
+                    Text("Keep Quick Share Receive open and the phone visible to Everyone for 10 minutes while scanning.")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

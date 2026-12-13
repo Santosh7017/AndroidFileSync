@@ -345,6 +345,7 @@ message PairedKeyResultFrame {
     SUCCESS = 1;
     FAIL = 2;
     UNABLE = 3;
+    SHOULD_PROVISION = 4;
   }
 
   // The verification result.

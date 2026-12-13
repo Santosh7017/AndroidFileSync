@@ -62,6 +62,10 @@ For more information, please refer to <http://unlicense.org/>
   - Pre-generated using `protoc-gen-swift` (`ProtobufAPIVersion_2`) and committed so builds do not require downloading schemas or running `protoc` per build.
 - **License:** Apache License, Version 2.0
 
+`wire_format.proto` and its checked-in Swift enum also include Google's current
+`SHOULD_PROVISION` paired-key status (wire value 4), from
+https://github.com/google/nearby/blob/main/sharing/proto/wire_format.proto.
+
 ### Reproducible Regeneration Command
 
 When schema edits are needed, install pinned `protobuf` and `swift-protobuf` (`1.21.0`) tools and run from `AndroidFileSync/Packages/QuickShareCore/`:
