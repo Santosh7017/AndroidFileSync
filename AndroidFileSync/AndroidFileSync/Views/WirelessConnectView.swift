@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import AppKit
 import Network
 internal import Combine
 import CoreImage.CIFilterBuiltins
@@ -988,7 +989,7 @@ struct WirelessConnectView: View {
                     .font(.system(size: 30))
                     .foregroundColor(.orange)
             }
-            Text("Pairing Failed")
+            Text(message.hasPrefix("Paired but could not connect") ? "Paired, but not connected" : "Pairing Failed")
                 .font(.headline)
             Text(message)
                 .font(.caption)
@@ -999,6 +1000,9 @@ struct WirelessConnectView: View {
                let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
                 Link("Open Local Network Settings", destination: settingsURL)
                     .font(.caption.weight(.medium))
+            }
+            if shouldShowPairingRecoveryGuide(for: message) {
+                pairingRecoveryGuide
             }
         }
         .frame(maxWidth: .infinity)
@@ -1012,6 +1016,43 @@ struct WirelessConnectView: View {
                 )
         )
         .padding(.horizontal, 20)
+    }
+
+    private func shouldShowPairingRecoveryGuide(for message: String) -> Bool {
+        message.localizedCaseInsensitiveContains("Local Network")
+            || message.localizedCaseInsensitiveContains("Paired but could not connect")
+            || message.localizedCaseInsensitiveContains("saved pairing was retained")
+    }
+
+    private var pairingRecoveryGuide: some View {
+        DisclosureGroup("Troubleshoot this connection") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("If Local Network access is already enabled, macOS permissions or an existing ADB server may need a reset.")
+                Text("1. Open System Settings → Privacy & Security → Local Network. Turn AndroidFileSync off, then on again. If two entries appear, do this for both and restart the application.")
+                if let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork") {
+                    Link("Open Local Network Settings", destination: settingsURL)
+                }
+                Text("2. If the issue persist then copy the commands below, quit AndroidFileSync, then paste and run them in Terminal. This disconnects active ADB sessions, including those used by other apps.")
+                Text("adb kill-server\nadb -P 56037 kill-server")
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                Button("Copy reset commands") {
+                    let path = ADBManager.getADBPath()
+                    let executable = path.isEmpty ? "adb" : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                    let commands = "\(executable) kill-server\n\(executable) -P 56037 kill-server"
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(commands, forType: .string)
+                }
+                Text("The copy button uses this app's bundled ADB, so a separate ADB installation is not required.")
+                Text("3. Relaunch AndroidFileSync. On your phone, open Developer options → Wireless debugging and pair again using a fresh QR code or pairing code.")
+            }
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+        }
+        .font(.caption.weight(.medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var qrInstructionsCard: some View {
@@ -1909,12 +1950,17 @@ struct WirelessConnectView: View {
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.green.opacity(0.1)))
             case .failed(let message):
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundColor(.orange)
-                    Text(message)
-                        .font(.subheadline)
-                        .foregroundColor(.orange)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundColor(.orange)
+                        Text(message)
+                            .font(.subheadline)
+                            .foregroundColor(.orange)
+                    }
+                    if shouldShowPairingRecoveryGuide(for: message) {
+                        pairingRecoveryGuide
+                    }
                 }
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.orange.opacity(0.1)))
@@ -2306,26 +2352,31 @@ struct WirelessConnectView: View {
     // MARK: - Status Banner
     
     private var statusBanner: some View {
-        HStack(spacing: 8) {
-            if isPairing {
-                ProgressView()
-                    .scaleEffect(0.7)
-            } else {
-                Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                    .foregroundColor(isError ? .orange : .green)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                if isPairing {
+                    ProgressView()
+                        .scaleEffect(0.7)
+                } else {
+                    Image(systemName: isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                        .foregroundColor(isError ? .orange : .green)
+                }
+
+                Text(statusMessage)
+                    .font(.subheadline)
+                    .foregroundColor(isError ? .orange : (isSuccess ? .green : .primary))
+
+                Spacer()
             }
-            
-            Text(statusMessage)
-                .font(.subheadline)
-                .foregroundColor(isError ? .orange : (isSuccess ? .green : .primary))
-            
-            Spacer()
+            .padding(12)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(isError ? Color.orange.opacity(0.1) : (isSuccess ? Color.green.opacity(0.1) : Color.blue.opacity(0.1)))
+            )
+            if isError && shouldShowPairingRecoveryGuide(for: statusMessage) {
+                pairingRecoveryGuide
+            }
         }
-        .padding(12)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(isError ? Color.orange.opacity(0.1) : (isSuccess ? Color.green.opacity(0.1) : Color.blue.opacity(0.1)))
-        )
     }
     
     // MARK: - Manual Action Buttons
