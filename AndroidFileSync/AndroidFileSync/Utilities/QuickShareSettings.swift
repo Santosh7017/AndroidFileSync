@@ -23,16 +23,19 @@ final class QuickShareSettings: ObservableObject {
         let computer = computerName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let macName = computer.flatMap { $0.isEmpty ? nil : $0 } ?? "Mac"
         let custom = customName.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Match the name actually carried by the receiver's TXT record so the
-        // settings preview and Android's displayed name cannot diverge.
-        let maxNameBytes = QuickShareEndpointInfo.maxTXTRawByteCount - 18
+        // Match the name actually carried on the wire so the settings preview
+        // and Android's displayed name cannot diverge. Android rejects senders
+        // whose name is longer than this, so the limit applies to every name.
+        let maxNameBytes = QuickShareEndpointInfo.maxDeviceNameByteCount
         let boundedCustom = QuickShareEndpointInfo.truncateUTF8PreservingBoundaries(custom, maxBytes: maxNameBytes)
         let matchesMac = normalizedName(custom) == normalizedName(macName)
             || normalizedName(boundedCustom) == normalizedName(macName)
         if boundedCustom.isEmpty || matchesMac {
-            return QuickShareEndpointInfo.truncateUTF8PreservingBoundaries(
-                "AndroidFileSync — \(macName)", maxBytes: maxNameBytes
-            )
+            // Prefer the branded name; drop the prefix before cutting the
+            // computer name short.
+            let branded = "AndroidFileSync — \(macName)"
+            let preferred = branded.utf8.count <= maxNameBytes ? branded : macName
+            return QuickShareEndpointInfo.truncateUTF8PreservingBoundaries(preferred, maxBytes: maxNameBytes)
         }
         return boundedCustom
     }

@@ -73,6 +73,10 @@ public struct QuickShareEndpointInfo: Sendable, Equatable {
 
     /// Maximum raw byte length whose unpadded URL-safe Base64 fits within a single 255-byte DNS TXT string ("n=" + 252 chars = 254 bytes).
     public static let maxTXTRawByteCount = 189
+    /// Longest device name (UTF-8 bytes) Android accepts from a sender. Newer
+    /// Quick Share receivers drop the connection right after the connection
+    /// response when the sender's name is longer: 32 bytes passes, 33 fails.
+    public static let maxDeviceNameByteCount = 32
     public static let serviceType = "_FC9F5ED42C8A._tcp."
     public static let serviceTypeWithoutTrailingDot = "_FC9F5ED42C8A._tcp"
     public static let pcpByte: UInt8 = 0x23
@@ -221,8 +225,8 @@ public struct QuickShareEndpointInfo: Sendable, Equatable {
             let rawName = name ?? "Mac"
             let maxBytesForTXT = Self.maxTXTRawByteCount - 18 - tlvs.count
             let maxNameBytes = forTXTRecord
-                ? max(0, min(255, maxBytesForTXT))
-                : 255
+                ? max(0, min(Self.maxDeviceNameByteCount, maxBytesForTXT))
+                : Self.maxDeviceNameByteCount
 
             let boundedName = Self.truncateUTF8PreservingBoundaries(rawName, maxBytes: maxNameBytes)
             let nameData = Data(boundedName.utf8)
