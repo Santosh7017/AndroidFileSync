@@ -966,6 +966,8 @@ struct ContentView: View {
             let group = DispatchGroup()
             let capturedDestination = topDestination
             let capturedFilter = activeAppFilter
+            let capturedPath = currentPath
+            let capturedSerial = ADBManager.activeDeviceSerial
             for provider in providers {
                 group.enter()
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
@@ -982,6 +984,12 @@ struct ContentView: View {
                 let urls = fileURLs
                 lock.unlock()
                 guard !urls.isEmpty else { return }
+                if capturedDestination != .quickShare,
+                   capturedSerial != ADBManager.activeDeviceSerial {
+                    errorMessage = "Device changed while preparing the drop. Drop the files again on the intended device."
+                    showErrorAlert = true
+                    return
+                }
 
                 switch capturedDestination {
                 case .quickShare:
@@ -1004,7 +1012,7 @@ struct ContentView: View {
                             }
                         }
                     } else {
-                        handleUpload(urls: urls)
+                        handleUpload(urls: urls, to: capturedPath)
                     }
                 }
             }
@@ -1086,6 +1094,17 @@ struct ContentView: View {
                             onCopy: { files in fileActionManager.copyToClipboard(files) },
                             onCut: { files in fileActionManager.cutToClipboard(files) },
                             onDownloadFolder: handleFolderDownload,
+                            onDragExport: { items in
+                                AndroidFilePromiseDelegate.providers(for: items, downloadManager: downloadManager)
+                            },
+                            onDropUpload: { [deviceSerial = ADBManager.activeDeviceSerial] items, destination in
+                                guard deviceSerial == ADBManager.activeDeviceSerial else {
+                                    errorMessage = "Device changed while preparing the drop. Drop the files again on the intended device."
+                                    showErrorAlert = true
+                                    return
+                                }
+                                handleUpload(urls: items, to: destination)
+                            },
                             onAddToSidebar: { folder in
                                 sidebarManager.addItem(
                                     name: folder.name,
@@ -1942,8 +1961,11 @@ struct ContentView: View {
     }
     
     private func handleUpload(urls: [URL]) {
+        handleUpload(urls: urls, to: currentPath)
+    }
+
+    private func handleUpload(urls: [URL], to path: String) {
         let manager = self.uploadManager
-        let path = self.currentPath
 
         // Show immediate feedback so the user doesn't stare at a blank screen
         Task { @MainActor in

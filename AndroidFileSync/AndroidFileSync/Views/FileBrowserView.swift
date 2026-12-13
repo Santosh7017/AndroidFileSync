@@ -50,6 +50,8 @@ struct FileBrowserView: View {
     var onCopy: (([UnifiedFile]) -> Void)? = nil
     var onCut: (([UnifiedFile]) -> Void)? = nil
     var onDownloadFolder: ((UnifiedFile) -> Void)? = nil
+    var onDragExport: (([UnifiedFile]) -> [NSFilePromiseProvider])? = nil
+    var onDropUpload: (([URL], String) -> Void)? = nil
     /// Called when the user chooses "Add to Sidebar" from the folder context menu
     var onAddToSidebar: ((UnifiedFile) -> Void)? = nil
     /// Called when the user chooses "Delete Permanently" from the selection toolbar
@@ -635,17 +637,19 @@ struct FileBrowserView: View {
                 dropOverlay
             }
         }
-        // FIX 2: Use the standard .onDrop with proper URL extraction
         .onDrop(of: [.fileURL], isTargeted: $isDraggingOver) { providers in
+            guard isInteractionEnabled, !providers.isEmpty else { return false }
+            let destinationPath = currentPath
+            let dropUpload = onDropUpload
             Task {
                 var urls: [URL] = []
                 for provider in providers {
                     do {
                         let item = try await provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier)
-                        if let url = item as? URL {
+                        if let url = item as? URL, url.isFileURL {
                             urls.append(url)
                         } else if let data = item as? Data,
-                                  let url = URL(dataRepresentation: data, relativeTo: nil) {
+                                  let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
                             urls.append(url)
                         }
                     } catch {
@@ -655,7 +659,11 @@ struct FileBrowserView: View {
                 
                 if !urls.isEmpty {
                     await MainActor.run {
-                        onUpload(urls)
+                        if let dropUpload {
+                            dropUpload(urls, destinationPath)
+                        } else {
+                            onUpload(urls)
+                        }
                     }
                 }
             }
@@ -720,7 +728,13 @@ struct FileBrowserView: View {
             frames[file.id].map { (index, $0) }
         }), selectedIndexes: Set(files.indices.filter { selection.contains(files[$0].id) }),
             isEnabled: isInteractionEnabled, onClick: handleClick, onOpen: handleOpen,
-            onDrag: handleMarquee, onMarqueeChange: { marqueeRectangle = $0 })
+            onDrag: handleMarquee, onMarqueeChange: { marqueeRectangle = $0 }, onExport: { index in
+                guard files.indices.contains(index) else { return [] }
+                let file = files[index]
+                let items = selectedFiles.contains(file.id)
+                    ? files.filter { selectedFiles.contains($0.id) } : [file]
+                return onDragExport?(items) ?? []
+            })
     }
 
     @ViewBuilder
