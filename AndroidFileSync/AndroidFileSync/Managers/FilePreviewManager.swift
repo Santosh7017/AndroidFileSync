@@ -264,9 +264,9 @@ class FilePreviewManager: ObservableObject {
                 return
             }
             
-            let (code, _, error, _) = await Shell.runWithProgressCancellable(
+            let (code, _, error, _) = await previewPull(
                 adbPath,
-                args: ADBManager.deviceArgs(["pull", file.path, localURL.path]),
+                devicePath: file.path, localPath: localURL.path,
                 progressCallback: { [weak self] text in
                     self?.parseAndUpdateProgress(text)
                 },
@@ -291,6 +291,23 @@ class FilePreviewManager: ObservableObject {
         }
     }
     
+    /// `adb pull` in Shell.runWithProgressCancellable's result shape. Uses the storage
+    /// helper when the device denies the adb shell user its storage.
+    private func previewPull(
+        _ adbPath: String, devicePath: String, localPath: String,
+        progressCallback: @escaping (String) -> Void,
+        cancellationCheck: @escaping () -> Bool
+    ) async -> (Int32, String, String, Process?) {
+        if let result = await ADBManager.pullForPreview(devicePath: devicePath, localPath: localPath,
+                                                        cancellationCheck: cancellationCheck) {
+            return (result.0, result.1, result.2, nil)
+        }
+        let (code, output, error, process) = await Shell.runWithProgressCancellable(
+            adbPath, args: ADBManager.deviceArgs(["pull", devicePath, localPath]),
+            progressCallback: progressCallback, cancellationCheck: cancellationCheck)
+        return (code, output, error, process)
+    }
+
     // MARK: - Tiered Preview Methods
     
     /// Load image preview by piping bytes via `adb exec-out cat`.
@@ -331,9 +348,9 @@ class FilePreviewManager: ObservableObject {
         let localURL = tempDir.appendingPathComponent(file.name)
         try? FileManager.default.removeItem(at: localURL)
         
-        let (code, _, _, _) = await Shell.runWithProgressCancellable(
+        let (code, _, _, _) = await previewPull(
             adbPath,
-            args: ADBManager.deviceArgs(["pull", file.path, localURL.path]),
+            devicePath: file.path, localPath: localURL.path,
             progressCallback: { _ in },
             cancellationCheck: { [weak self] in
                 self?.cancellationRequested ?? false
@@ -405,9 +422,9 @@ class FilePreviewManager: ObservableObject {
             let localURL = tempDir.appendingPathComponent(file.name)
             try? FileManager.default.removeItem(at: localURL)
             
-            let (code, _, _, _) = await Shell.runWithProgressCancellable(
+            let (code, _, _, _) = await previewPull(
                 adbPath,
-                args: ADBManager.deviceArgs(["pull", file.path, localURL.path]),
+                devicePath: file.path, localPath: localURL.path,
                 progressCallback: { [weak self] text in
                     self?.parseAndUpdateProgress(text)
                 },
@@ -484,9 +501,9 @@ class FilePreviewManager: ObservableObject {
             let localThumbURL = tempDir.appendingPathComponent("_ms_thumb_\(file.name).jpg")
             try? FileManager.default.removeItem(at: localThumbURL)
             
-            let (pullCode, _, _, _) = await Shell.runWithProgressCancellable(
+            let (pullCode, _, _, _) = await previewPull(
                 adbPath,
-                args: ADBManager.deviceArgs(["pull", thumbPath, localThumbURL.path]),
+                devicePath: thumbPath, localPath: localThumbURL.path,
                 progressCallback: { _ in },
                 cancellationCheck: { [weak self] in self?.cancellationRequested ?? false }
             )
@@ -571,9 +588,9 @@ class FilePreviewManager: ObservableObject {
         
         print("🔍 Preview: Full pull for thumbnail - \(file.name) (\(file.size / 1024 / 1024) MB)")
         
-        let (code, _, _, _) = await Shell.runWithProgressCancellable(
+        let (code, _, _, _) = await previewPull(
             adbPath,
-            args: ADBManager.deviceArgs(["pull", file.path, localURL.path]),
+            devicePath: file.path, localPath: localURL.path,
             progressCallback: { _ in },
             cancellationCheck: { [weak self] in self?.cancellationRequested ?? false }
         )

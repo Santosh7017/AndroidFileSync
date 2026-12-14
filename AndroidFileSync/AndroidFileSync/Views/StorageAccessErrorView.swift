@@ -22,7 +22,7 @@ struct StorageAccessErrorView: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: 440)
             if canRepair {
-                Text("Fix storage access allows shared file access through Android debugging, including other debugging apps you use.")
+                Text("Fix storage access allows shared file access through Android debugging, including other debugging apps you use. If your device still blocks it, AndroidFileSync installs a small helper app (AndroidFileSync Helper) that only Android debugging can use. You can uninstall it at any time.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

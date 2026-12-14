@@ -83,3 +83,6 @@ __pycache__/
 # Temp directories
 .tmp/
 AndroidFileSync/tests/test-storage-access.sh
+
+# Android storage helper signing key (generated locally by AndroidHelper/build.sh)
+AndroidFileSync/AndroidHelper/keystore/
