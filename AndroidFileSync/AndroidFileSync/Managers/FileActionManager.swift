@@ -170,6 +170,10 @@ class FileActionManager: ObservableObject {
     
     /// Ensures the trash folder exists on the device
     private func ensureTrashFolder() async throws {
+        if ADBManager.storageHelper != nil {
+            try await ADBManager.createFolder(at: trashFolderPath)
+            return
+        }
         let (code, _, error) = await Shell.runAsync(
             ADBManager.getADBPath(),
             args: ADBManager.deviceArgs(["shell", "mkdir -p '\(trashFolderPath)'"])
@@ -431,10 +435,7 @@ class FileActionManager: ObservableObject {
             try await ADBManager.renameFile(oldPath: path, newPath: trashPath)
             await ADBManager.triggerMediaScan(path: path)
             
-            let adbPath = ADBManager.getADBPath()
-            let escPath = trashPath.replacingOccurrences(of: "'", with: "'\\''")
-            let (_, testOut, _) = await Shell.runAsync(adbPath, args: ADBManager.deviceArgs(["shell", "[ -d '\(escPath)' ] && echo 1 || echo 0"]))
-            let isDir = testOut.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+            let isDir = await ADBManager.isDirectoryOnDevice(trashPath)
             
             let trashedItem = TrashedItem(
                 originalPath: path,
@@ -602,10 +603,20 @@ class FileActionManager: ObservableObject {
         }
         
         // Delete the entire trash folder
-        let (code, _, error) = await Shell.runAsync(
-            ADBManager.getADBPath(),
-            args: ADBManager.deviceArgs(["shell", "rm -rf '\(trashFolderPath)'"])
-        )
+        let (code, _, error): (Int32, String, String)
+        if ADBManager.storageHelper != nil {
+            do {
+                try await ADBManager.deleteFile(devicePath: trashFolderPath)
+                (code, error) = (0, "")
+            } catch let failure {
+                (code, error) = (1, failure.localizedDescription)
+            }
+        } else {
+            (code, _, error) = await Shell.runAsync(
+                ADBManager.getADBPath(),
+                args: ADBManager.deviceArgs(["shell", "rm -rf '\(trashFolderPath)'"])
+            )
+        }
         
         await MainActor.run {
             if code == 0 {
@@ -641,12 +652,7 @@ class FileActionManager: ObservableObject {
         let newPath    = parentPath + "/" + trimmed
 
         // ── Pre-flight: check if the new name already exists on device ─────
-        let escaped = newPath.replacingOccurrences(of: "'", with: "'\\''")
-        let (_, testOut, _) = await Shell.runAsync(
-            ADBManager.getADBPath(),
-            args: ADBManager.deviceArgs(["shell", "[ -e '\(escaped)' ] && echo 1 || echo 0"])
-        )
-        if testOut.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
+        if await ADBManager.pathExists(newPath) {
             throw NSError(
                 domain: "Rename", code: 2,
                 userInfo: [NSLocalizedDescriptionKey:
@@ -780,10 +786,16 @@ class FileActionManager: ObservableObject {
 
         // Auto-create destination (handles Quick Access folders that don't exist yet)
         let escapedDest = destinationPath.replacingOccurrences(of: "'", with: "'\\''")
-        let mkdirResult = await Shell.runAsync(
-            ADBManager.getADBPath(),
-            args: ADBManager.deviceArgs(["shell", "mkdir -p '\(escapedDest)'"])
-        )
+        let mkdirResult: (Int32, String, String)
+        if ADBManager.storageHelper != nil {
+            do { try await ADBManager.createFolder(at: destinationPath); mkdirResult = (0, "", "") }
+            catch { mkdirResult = (1, "", error.localizedDescription) }
+        } else {
+            mkdirResult = await Shell.runAsync(
+                ADBManager.getADBPath(),
+                args: ADBManager.deviceArgs(["shell", "mkdir -p '\(escapedDest)'"])
+            )
+        }
         if mkdirResult.0 != 0 {
             await MainActor.run {
                 isPerformingAction = false
@@ -812,12 +824,7 @@ class FileActionManager: ObservableObject {
             }
 
             // Check if destination already exists on device
-            let escBase = baseDest.replacingOccurrences(of: "'", with: "'\\''")
-            let (_, testOut, _) = await Shell.runAsync(
-                ADBManager.getADBPath(),
-                args: ADBManager.deviceArgs(["shell", "[ -e '\(escBase)' ] && echo 1 || echo 0"])
-            )
-            if testOut.trimmingCharacters(in: .whitespacesAndNewlines) == "1" {
+            if await ADBManager.pathExists(baseDest) {
                 conflictItems.append((file, baseDest))
             } else {
                 readyItems.append((file, baseDest))
@@ -899,11 +906,14 @@ class FileActionManager: ObservableObject {
             }
             
             let batchCommand = moveCommands.joined(separator: " && ")
-            let (code, _, error) = await Shell.runAsyncWithTimeout(
-                ADBManager.getADBPath(),
-                args: ADBManager.deviceArgs(["shell", batchCommand]),
-                timeoutSeconds: 30.0
-            )
+            // Without shell storage access, the per-item renames below use the storage helper.
+            let (code, _, error) = ADBManager.storageHelper != nil
+                ? (Int32(1), "", "shell storage access unavailable")
+                : await Shell.runAsyncWithTimeout(
+                    ADBManager.getADBPath(),
+                    args: ADBManager.deviceArgs(["shell", batchCommand]),
+                    timeoutSeconds: 30.0
+                )
             
             if code == 0 {
                 successCount = items.count
@@ -993,7 +1003,6 @@ class FileActionManager: ObservableObject {
             : (nsPath.lastPathComponent as NSString).deletingPathExtension
 
         let base   = dir.hasSuffix("/") ? dir : dir + "/"
-        let adb    = ADBManager.getADBPath()
 
         func candidate(_ suffix: String) -> String {
             ext.isEmpty ? base + nameNoExt + suffix : base + nameNoExt + suffix + "." + ext
@@ -1001,16 +1010,12 @@ class FileActionManager: ObservableObject {
 
         // First try: name_copy[.ext]
         let first = candidate("_copy")
-        let esc1  = first.replacingOccurrences(of: "'", with: "'\''") 
-        let (_, out1, _) = await Shell.runAsync(adb, args: ADBManager.deviceArgs(["shell", "[ -e '\(esc1)' ] && echo 1 || echo 0"]))
-        if out1.trimmingCharacters(in: .whitespacesAndNewlines) != "1" { return first }
+        if !(await ADBManager.pathExists(first)) { return first }
 
         // Subsequent tries: name_copy_2[.ext], name_copy_3[.ext], …
         for n in 2...99 {
             let path = candidate("_copy_\(n)")
-            let esc  = path.replacingOccurrences(of: "'", with: "'\''") 
-            let (_, out, _) = await Shell.runAsync(adb, args: ADBManager.deviceArgs(["shell", "[ -e '\(esc)' ] && echo 1 || echo 0"]))
-            if out.trimmingCharacters(in: .whitespacesAndNewlines) != "1" { return path }
+            if !(await ADBManager.pathExists(path)) { return path }
         }
 
         // Fallback: timestamp-based name (practically impossible to collide)

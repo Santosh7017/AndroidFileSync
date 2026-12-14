@@ -1009,6 +1009,9 @@ class ADBManager {
         path: String,
         progressCallback: ((Int) -> Void)? = nil
     ) async throws -> [(devicePath: String, relativePath: String, size: UInt64)] {
+        if let helper = storageHelper {
+            return try await helperListAllFilesRecursively(helper, path: path, progressCallback: progressCallback)
+        }
         let adbPath = getADBPath()
         guard !adbPath.isEmpty else {
             throw NSError(domain: "ADBError", code: -1, userInfo: [NSLocalizedDescriptionKey: "ADB not found"])
@@ -1058,6 +1061,11 @@ class ADBManager {
         if let cached = folderSizeCache[path] {
             return cached
         }
+        if let helper = storageHelper {
+            guard let size = try? await helper.size(path) else { return nil }
+            folderSizeCache[path] = size
+            return size
+        }
 
         let adbPath = getADBPath()
         guard !adbPath.isEmpty else { return nil }
@@ -1097,6 +1105,9 @@ class ADBManager {
     }
 
     static func listFiles(path: String, onPageLoaded: (([ADBFile]) -> Void)? = nil) async throws -> [ADBFile] {
+        if let helper = storageHelper {
+            return try await helperListFiles(helper, path: path)
+        }
         let adbPath = getADBPath()
         let totalStart = Date()
         AppLogger.log("⚙️ [listFiles] Request to list directory: \(path)")
@@ -2385,9 +2396,12 @@ class ADBManager {
         devicePath: String,
         localPath: String
     ) -> AsyncThrowingStream<(UInt64, Double), Error> {
+        if let helper = storageHelper {
+            return helperPullStream(helper, devicePath: devicePath, localPath: localPath)
+        }
         return AsyncThrowingStream { continuation in
             let adbPath = getADBPath()
-            
+
             Task {
                 var exitCode: Int32 = 0
                 var adbError = ""
@@ -2461,9 +2475,13 @@ class ADBManager {
         totalBytes: UInt64,
         cancellationCheck: @escaping () -> Bool = { false }
     ) -> AsyncThrowingStream<(UInt64, Double), Error> {
+        if let helper = storageHelper {
+            return helperPushStream(helper, localPath: localPath, devicePath: devicePath,
+                                    cancellationCheck: cancellationCheck)
+        }
         return AsyncThrowingStream { continuation in
             let adbPath = getADBPath()
-            
+
             DispatchQueue.global(qos: .userInitiated).async {
                 let process = Process()
                 let stdout = Pipe()
@@ -2626,6 +2644,13 @@ class ADBManager {
         progressCallback: @escaping (UInt64, Double) -> Void,
         cancellationCheck: @escaping () -> Bool = { false }
     ) async throws {
+        if let helper = storageHelper {
+            nonisolated(unsafe) let report = progressCallback
+            nonisolated(unsafe) let isCancelled = cancellationCheck
+            try await helperPush(helper, localPath: localPath, devicePath: devicePath,
+                                 progress: { report($0, $1) }, cancellationCheck: { isCancelled() })
+            return
+        }
         try await transferFileWithProgress(
             command: "push",
             source: localPath,
@@ -2728,6 +2753,10 @@ class ADBManager {
     static func deleteFile(devicePath: String, cancellationCheck: @escaping () -> Bool = { false }) async throws {
         if cancellationCheck() {
             throw NSError(domain: "ADB", code: -1, userInfo: [NSLocalizedDescriptionKey: "Operation cancelled"])
+        }
+        if let helper = storageHelper {
+            try await helper.delete(devicePath)
+            return
         }
         let adbPath = getADBPath()
         
@@ -2843,7 +2872,15 @@ class ADBManager {
         cancellationCheck: @escaping () -> Bool = { false }
     ) async throws {
         guard !devicePaths.isEmpty else { return }
-        
+        if let helper = storageHelper {
+            for path in devicePaths {
+                if cancellationCheck() { throw CancellationError() }
+                try await helper.delete(path)
+                onChunkCompleted([path])
+            }
+            return
+        }
+
         let adbPath = getADBPath()
         let chunkSize = 20
         
@@ -2899,7 +2936,15 @@ class ADBManager {
         cancellationCheck: @escaping () -> Bool = { false }
     ) async throws {
         guard !moves.isEmpty else { return }
-        
+        if let helper = storageHelper {
+            for move in moves {
+                if cancellationCheck() { throw CancellationError() }
+                try await helper.rename(move.src, to: move.dst)
+                onChunkCompleted([move])
+            }
+            return
+        }
+
         let adbPath = getADBPath()
         let chunkSize = 20
         
@@ -2953,6 +2998,14 @@ class ADBManager {
     ///   - oldPath: Current path of the file/folder
     ///   - newPath: New path for the file/folder
     static func renameFile(oldPath: String, newPath: String) async throws {
+        if let helper = storageHelper {
+            do { try await helper.rename(oldPath, to: newPath) }
+            catch let error as AndroidStorageHelper.Failure where error.message == "File exists" {
+                throw NSError(domain: "ADB", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "A file with that name already exists"])
+            }
+            return
+        }
         let adbPath = getADBPath()
         
         // Escape single quotes in both paths
@@ -3006,6 +3059,14 @@ class ADBManager {
     /// Creates a new folder on the Android device
     /// - Parameter path: Full path for the new folder
     static func createFolder(at path: String) async throws {
+        if let helper = storageHelper {
+            do { try await helper.makeDirectory(path) }
+            catch let error as AndroidStorageHelper.Failure {
+                throw NSError(domain: "ADB", code: 1,
+                              userInfo: [NSLocalizedDescriptionKey: "Cannot create folder: \(error.message)"])
+            }
+            return
+        }
         let adbPath = getADBPath()
         let escapedPath = path.replacingOccurrences(of: "'", with: "'\\''")
         let command = "mkdir -p '\(escapedPath)'"
@@ -3029,6 +3090,14 @@ class ADBManager {
     /// Batches up to 50 paths per shell call to avoid argument length limits.
     static func batchCreateFolders(paths: [String]) async {
         guard !paths.isEmpty else { return }
+        if let helper = storageHelper {
+            // mkdirs creates parents, so shorter paths first avoids repeated work.
+            for path in Set(paths).sorted() {
+                do { try await helper.makeDirectory(path) }
+                catch { AppLogger.log("⚠️ Storage helper could not create folder: \(error.localizedDescription)") }
+            }
+            return
+        }
         let adbPath = getADBPath()
         guard !adbPath.isEmpty else { return }
         
@@ -3060,6 +3129,14 @@ class ADBManager {
     /// Creates an empty file on the Android device
     /// - Parameter path: Full path for the new file
     static func createFile(at path: String, content: String = "") async throws {
+        if let helper = storageHelper {
+            let local = FileManager.default.temporaryDirectory
+                .appendingPathComponent("afs-new-\(UUID().uuidString)")
+            try Data(content.utf8).write(to: local)
+            defer { try? FileManager.default.removeItem(at: local) }
+            try await helperPush(helper, localPath: local.path, devicePath: path)
+            return
+        }
         let adbPath = getADBPath()
         let escapedPath = path.replacingOccurrences(of: "'", with: "'\\''")
         
@@ -3100,6 +3177,11 @@ class ADBManager {
         isDirectory: Bool = false,
         cancellationCheck: @escaping () -> Bool = { false }
     ) async throws {
+        if let helper = storageHelper {
+            if cancellationCheck() { throw CancellationError() }
+            try await helper.copy(sourcePath, to: destinationPath)
+            return
+        }
         let adbPath = getADBPath()
         let escapedSource = sourcePath.replacingOccurrences(of: "'", with: "'\\''")
         let escapedDest = destinationPath.replacingOccurrences(of: "'", with: "'\\''")
