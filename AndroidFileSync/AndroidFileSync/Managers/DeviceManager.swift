@@ -1497,7 +1497,10 @@ class DeviceManager: ObservableObject {
             }
             // Recheck on root refresh: an Android restart can leave a previously
             // selected mount as an empty directory. Never display it as storage.
-            try await AndroidStorageAccess(run: storageRunner(for: serial)).verifyMountedStorage(at: path)
+            // The storage helper reads through the app's own mount and reports its own errors.
+            if !AndroidStorageHelper.isActive(serial: serial) {
+                try await AndroidStorageAccess(run: storageRunner(for: serial)).verifyMountedStorage(at: path)
+            }
             try Task.checkCancellation()
             guard ADBManager.activeDeviceSerial == serial else { throw CancellationError() }
         }
@@ -1528,9 +1531,11 @@ class DeviceManager: ObservableObject {
             }
             storageDiscoveryFailure = nil
             internalStoragePath = storage.path
-            AppLogger.log("📂 [StorageAccess] Accessible storage: \(storage.path), Android user: \(storage.userID)")
+            AndroidStorageHelper.setActive(storage.viaHelper, serial: serial)
+            AppLogger.log("📂 [StorageAccess] Accessible storage: \(storage.path), Android user: \(storage.userID)\(storage.viaHelper ? " (via storage helper)" : "")")
         } catch {
             guard !Task.isCancelled, ADBManager.activeDeviceSerial == serial else { return "/storage/emulated/0" }
+            AndroidStorageHelper.setActive(false, serial: serial)
             // Keep the discovery error: listing a default or staging directory
             // must not turn failed storage discovery into "Folder is empty".
             storageDiscoveryFailure = (serial, error)
@@ -1564,14 +1569,33 @@ class DeviceManager: ObservableObject {
         }
         isRepairingStorage = true
         defer { isRepairingStorage = false }
-        let storage = try await AndroidStorageAccess(run: storageRunner(for: serial)).repair()
+        let access = AndroidStorageAccess(run: storageRunner(for: serial), installHelper: storageHelperInstaller(for: serial))
+        let storage = try await access.repair()
         guard !Task.isCancelled, isConnected, ADBManager.activeDeviceSerial == serial else {
             throw CancellationError()
         }
         storageDiscoveryFailure = nil
         internalStoragePath = storage.path
-        AppLogger.log("📂 [StorageAccess] File access recovered at \(storage.path)")
+        AndroidStorageHelper.setActive(storage.viaHelper, serial: serial)
+        AppLogger.log("📂 [StorageAccess] File access recovered at \(storage.path)\(storage.viaHelper ? " (via storage helper)" : "")")
         return storage.path
+    }
+
+    /// `adb install` of the bundled helper APK (built from AndroidHelper/ by its build.sh).
+    private func storageHelperInstaller(for serial: String) -> AndroidStorageHelper.Installer? {
+        let name = AndroidStorageHelper.apkResourceName
+        guard let apk = Bundle.main.path(forResource: name, ofType: "apk")
+                ?? Bundle.main.resourcePath.map({ "\($0)/\(name).apk" })
+                    .flatMap({ FileManager.default.fileExists(atPath: $0) ? $0 : nil }) else {
+            AppLogger.log("⚠️ [StorageAccess] Storage helper APK is missing from the app bundle", level: .warning)
+            return nil
+        }
+        let adbPath = ADBManager.getADBPath()
+        let port = Shell.serverPortBySerial[serial] ?? (Shell.useDefaultServer ? 5037 : Shell.appADBServerPort)
+        return {
+            await Shell.runAsyncWithTimeout(adbPath, args: ["-P", String(port), "-s", serial, "install", "-r", "-g", apk],
+                                            timeoutSeconds: 120, environment: Shell.serverEnvironment(port: port))
+        }
     }
 
     /// Available even with general logging disabled, and does not include directory contents.
@@ -1599,12 +1623,15 @@ class DeviceManager: ObservableObject {
                         "stat -c '%a|%u|%g|%n' /storage/emulated/0 /mnt/user/0/emulated/0 /mnt/runtime/write/emulated/0 /mnt/runtime/full/emulated/0 /mnt/runtime/read/emulated/0 /mnt/runtime/default/emulated/0",
                         AndroidStorageAccess.mountInfoCommand,
                         "appops get --uid com.android.shell MANAGE_EXTERNAL_STORAGE",
-                        "appops get --uid com.android.shell LEGACY_STORAGE"] {
+                        "appops get --uid com.android.shell LEGACY_STORAGE",
+                        "pm path \(AndroidStorageHelper.packageName)",
+                        "appops get --uid \(AndroidStorageHelper.packageName) MANAGE_EXTERNAL_STORAGE",
+                        AndroidStorageHelper.callCommand("ping")] {
             guard !Task.isCancelled else { break }
             _ = await run(command)
         }
         let details = await log.report()
-        return "AndroidFileSync storage diagnostics\nStorage compatibility revision: 3\n\(AppCodeSigning.diagnosticDescription)\nStorage path: \(storagePath)\n\n\(details)\n"
+        return "AndroidFileSync storage diagnostics\nStorage compatibility revision: 4\n\(AppCodeSigning.diagnosticDescription)\nStorage path: \(storagePath)\n\n\(details)\n"
     }
     
     /// Queries default port 5037 to check if there is a physical USB device occupied by another server.

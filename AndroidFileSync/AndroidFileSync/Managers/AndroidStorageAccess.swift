@@ -10,6 +10,8 @@ nonisolated struct AndroidStorageAccess {
     struct Storage: Equatable, Sendable {
         let path: String
         let userID: Int
+        /// The shell cannot reach this storage; file operations go through AndroidStorageHelper.
+        var viaHelper = false
     }
 
     enum Failure: LocalizedError {
@@ -18,6 +20,7 @@ nonisolated struct AndroidStorageAccess {
         case unavailable
         case recoveryFailed
         case firmwareRestricted
+        case helperFailed(String)
 
         var errorDescription: String? {
             switch self {
@@ -31,11 +34,16 @@ nonisolated struct AndroidStorageAccess {
                 return "Android is still blocking file access. Restart your device and try again. If this continues, save diagnostics and share the file with us."
             case .firmwareRestricted:
                 return "Your device's Android software is blocking file access through this connection. Save diagnostics and share the file with us so we can check which storage connections are available."
+            case .helperFailed(let message):
+                return message
             }
         }
     }
 
     let run: Runner
+    /// Installs AndroidFileSync's storage helper app. Only `repair()` installs it;
+    /// discovery uses a helper that is already installed and working.
+    var installHelper: AndroidStorageHelper.Installer? = nil
 
     static let mountInfoCommand = "awk '$5 ~ \"^/(storage|mnt/(runtime|user))(/|$)\" {print}' /proc/self/mountinfo"
 
@@ -192,7 +200,39 @@ nonisolated struct AndroidStorageAccess {
             }
             denied = denied || Self.isPermissionDenied(Self.commandError(result, fallback: ""))
         }
+        if denied, let storage = await helperStorage(userID: userID, requireWrites: verifyWrites) {
+            return storage
+        }
         throw denied ? Failure.permissionDenied : Failure.unavailable
+    }
+
+    /// A previously installed, current helper that still reaches this user's storage.
+    /// An outdated helper is left for `repair()` to update.
+    private func helperStorage(userID: Int, requireWrites: Bool) async -> Storage? {
+        guard let status = await AndroidStorageHelper(run: run).status(), !Task.isCancelled,
+              status.version >= AndroidStorageHelper.version,
+              status.readable, status.writable || !requireWrites,
+              status.root == "/storage/emulated/\(userID)" else { return nil }
+        return Storage(path: status.root, userID: userID, viaHelper: true)
+    }
+
+    /// Last resort when no mount works for the shell user: let the helper app do file I/O.
+    private func recoverWithHelper(otherwise failure: Failure) async throws -> Storage {
+        guard let installHelper else { throw failure }
+        try Task.checkCancellation()
+        let user = await run("am get-current-user")
+        try Task.checkCancellation()
+        guard user.code == 0,
+              let userID = Int(user.output.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw failure }
+        let status: AndroidStorageHelper.Status
+        do {
+            status = try await AndroidStorageHelper(run: run).enable(install: installHelper)
+        } catch let error as AndroidStorageHelper.Failure {
+            throw Failure.helperFailed(error.message)
+        }
+        // The helper serves the Android user it runs as; never show another user's files.
+        guard status.root == "/storage/emulated/\(userID)" else { throw failure }
+        return Storage(path: status.root, userID: userID, viaHelper: true)
     }
 
     func resolveWhenReady(verifyWrites: Bool = false, attempts: Int = 10,
@@ -225,19 +265,19 @@ nonisolated struct AndroidStorageAccess {
         catch { throw error }
 
         // The reporter verified that both AppOps are ineffective on this exact
-        // firmware. The useful recovery is a different mount, checked above;
-        // do not keep changing permissions that cannot fix its shell group access.
+        // firmware: its sdcardfs view for the shell is 0770 root:media_rw, and no
+        // mount checked above is open to the shell. Only the helper app can help.
         let build = await run("getprop ro.build.display.id")
         try Task.checkCancellation()
         if build.code == 0, build.output.trimmingCharacters(in: .whitespacesAndNewlines)
             == "RP3_V1.0.0.75_20230110_190901_user" {
-            throw Failure.firmwareRestricted
+            return try await recoverWithHelper(otherwise: .firmwareRestricted)
         }
 
         let sdkResult = await run("getprop ro.build.version.sdk")
         try Task.checkCancellation()
         guard let sdk = Int(sdkResult.output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
-            throw Failure.recoveryFailed
+            return try await recoverWithHelper(otherwise: .recoveryFailed)
         }
         var operations: [String] = []
         if sdk >= 30 { operations.append("MANAGE_EXTERNAL_STORAGE") }
@@ -269,7 +309,7 @@ nonisolated struct AndroidStorageAccess {
             }
             try Task.checkCancellation()
         }
-        throw Failure.recoveryFailed
+        return try await recoverWithHelper(otherwise: .recoveryFailed)
     }
 
     static func appOpMode(_ output: String, operation: String) -> String? {
