@@ -11,8 +11,8 @@
   </script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AndroidFileSync — Best Free Way to Transfer Files Between Android and Mac | USB & WiFi</title>
-  <meta name="description" content="The best free way to transfer files between Android and Mac. Browse, copy, and manage files over USB or WiFi — no cloud, no account. Drag & drop, QR code pairing, app manager. Open source macOS app, alternative to Android File Transfer." />
+  <title>AndroidFileSync — Android File Transfer for Mac with Quick Share</title>
+  <meta name="description" content="Send files between Android and Mac with Quick Share, or browse storage and manage apps over USB and wireless ADB. Free, open source, and no cloud account needed." />
   <meta name="keywords" content="transfer files Android to Mac, transfer files Mac to Android, best way to transfer files between Android and Mac, Android file transfer Mac free, how to transfer files from Android to Mac, how to transfer photos from Android to Mac, move files Android Mac, copy files Android to MacBook, macOS Android file manager, ADB file browser, wireless file transfer Android Mac, WiFi file transfer Android Mac, USB file transfer Android macOS, Android to Mac transfer app, Mac to Android transfer app, send files Android Mac, share files between Android and Mac, free Android file transfer, open source Android transfer, QR code Android pairing Mac, drag and drop Android Mac, Android File Transfer alternative, OpenMTP alternative, MacDroid alternative, connect Android to Mac, access Android files on Mac, browse Android phone from Mac, Android file manager for Mac, best Android file transfer app Mac 2026, transfer large files Android Mac, move photos Android to Mac without cloud" />
   <meta name="author" content="Santosh Morya" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
@@ -25,8 +25,8 @@
   <link rel="alternate" hreflang="x-default" href="https://santosh7017.github.io/AndroidFileSync/" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://santosh7017.github.io/AndroidFileSync/" />
-  <meta property="og:title" content="AndroidFileSync — Best Free Way to Transfer Files Between Android and Mac" />
-  <meta property="og:description" content="Transfer files between Android and Mac over USB or WiFi. Free, open-source, no cloud. Drag & drop, QR code pairing, app manager." />
+  <meta property="og:title" content="AndroidFileSync — Android File Transfer for Mac with Quick Share" />
+  <meta property="og:description" content="Send files between Android and Mac with Quick Share. Browse storage and manage apps over USB or wireless ADB. Free and open source." />
   <meta property="og:image" content="https://santosh7017.github.io/AndroidFileSync/og-image.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
@@ -34,8 +34,8 @@
   <meta property="og:site_name" content="AndroidFileSync" />
   <meta property="og:locale" content="en_US" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="AndroidFileSync — Best Free Way to Transfer Files Between Android and Mac" />
-  <meta name="twitter:description" content="Transfer files between Android and Mac over USB or WiFi. Free, open-source, no cloud. Drag & drop, QR pairing." />
+  <meta name="twitter:title" content="AndroidFileSync — Android File Transfer for Mac with Quick Share" />
+  <meta name="twitter:description" content="Send files between Android and Mac with Quick Share. Browse storage and manage apps over USB or wireless ADB. Free and open source." />
   <meta name="twitter:image" content="https://santosh7017.github.io/AndroidFileSync/og-image.png" />
   <meta name="twitter:image:alt" content="AndroidFileSync app screenshot showing file browser interface" />
 
@@ -47,22 +47,23 @@
     "name": "AndroidFileSync",
     "operatingSystem": "macOS 13.0+",
     "applicationCategory": "UtilitiesApplication",
-    "description": "The best free way to transfer files between Android and Mac. A native macOS app to browse, copy, move, and manage files on Android devices over USB or WiFi. Features drag & drop, QR code pairing, app management, file thumbnails, inline video playback, and multi-device support. No cloud, no account needed.",
+    "description": "A free, open-source macOS app for Android file transfer. Send and receive files with Quick Share over local Wi-Fi, or browse Android storage and manage apps over USB or wireless ADB.",
     "url": "https://santosh7017.github.io/AndroidFileSync/",
     "author": { "@type": "Person", "name": "Santosh Morya", "url": "https://github.com/Santosh7017" },
     "license": "https://opensource.org/licenses/GPL-3.0",
     "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
-    "softwareVersion": "2.3.3",
+    "softwareVersion": "2.4.0",
     "downloadUrl": "https://github.com/Santosh7017/AndroidFileSync/releases/latest",
     "screenshot": [
-      "https://santosh7017.github.io/AndroidFileSync/2026-05-19_00-21-26.png",
+      "https://santosh7017.github.io/AndroidFileSync/quick-share.png",
+      "https://santosh7017.github.io/AndroidFileSync/file-browser.png",
       "https://santosh7017.github.io/AndroidFileSync/2026-05-19_00-22-37.png",
       "https://santosh7017.github.io/AndroidFileSync/Pair%20with%20QR%20code.png"
     ],
     "softwareRequirements": "macOS 13.0 (Ventura) or later",
     "fileSize": "25MB",
     "installUrl": "https://github.com/Santosh7017/AndroidFileSync/releases/latest",
-    "featureList": "Transfer files Android to Mac, Transfer files Mac to Android, File Browser, App Manager, Wireless ADB, QR Code Pairing, Multi-Device Support, Drag & Drop, File Thumbnails, Inline Video Playback, Trash & Restore, Quick Look Preview, XAPK Sideloading, USB & WiFi Transfer",
+    "featureList": "Quick Share, Bidirectional Finder Drag & Drop, Wireless ADB Pairing Recovery, Transfer files Android to Mac, Transfer files Mac to Android, File Browser, App Manager, Wireless ADB, QR Code Pairing, Multi-Device Support, File Thumbnails, Inline Video Playback, Trash & Restore, Quick Look Preview, XAPK Sideloading, USB & Wi-Fi Transfer",
     "aggregateRating": {
       "@type": "AggregateRating",
       "ratingValue": "4.8",
@@ -91,15 +92,23 @@
         "name": "Do I need to install anything on my phone?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "No. AndroidFileSync uses ADB (Android Debug Bridge), which is built into Android. You just need to enable Developer Options and USB Debugging — a one-time 30-second setup."
+          "text": "No companion app is needed. Quick Share uses Android’s built-in sharing feature without Developer Options. For USB and wireless ADB file browsing, enable Developer Options and the appropriate debugging setting."
         }
       },
       {
         "@type": "Question",
-        "name": "Does AndroidFileSync work over WiFi?",
+        "name": "Does AndroidFileSync work over Wi-Fi?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes! Android 11+ supports Wireless Debugging. The app has auto-discovery and QR code pairing that finds your phone on the network automatically. Both your Mac and phone need to be on the same WiFi network."
+          "text": "Yes. Use Quick Share to send and receive files on your local Wi-Fi network. On Android 11 or later, you can also pair over wireless ADB to browse storage and manage apps. Both devices need to be on the same Wi-Fi network."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Quick Share support folders?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Quick Share supports individual files and batches of files. Use the file browser over USB or wireless ADB to transfer folders."
         }
       },
       {
@@ -107,7 +116,7 @@
         "name": "Is my data safe? Does anything go to the cloud?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Your data never leaves your local network. AndroidFileSync communicates directly with your phone over USB or WiFi — no cloud servers, no accounts, no telemetry. Your files stay between your Mac and your phone."
+          "text": "File transfers go directly between your devices over USB or local Wi-Fi. Transfers do not use cloud storage, and the app does not require an account or send telemetry."
         }
       },
       {
@@ -131,7 +140,7 @@
         "name": "How do I transfer files from Android to Mac?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Install AndroidFileSync, connect your Android phone via USB cable or WiFi, and browse your phone's files directly. You can drag and drop files between your Mac and phone, just like using Finder."
+          "text": "Open Quick Share in AndroidFileSync and turn on Receive Files. On your phone, share a file via Quick Share and select your Mac’s receiver name. You can also browse the phone over USB or wireless ADB and drag files into Finder."
         }
       },
       {
@@ -139,7 +148,7 @@
         "name": "What is the best alternative to Android File Transfer for Mac?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "AndroidFileSync is a free, open-source alternative that supports both USB and WiFi transfers, app management, QR code pairing, and multi-device connections — features that Android File Transfer lacks."
+          "text": "AndroidFileSync is a free, open-source alternative with Quick Share, USB and wireless ADB transfers, app management, and multi-device connections."
         }
       },
       {
@@ -147,7 +156,7 @@
         "name": "What is the best way to transfer files between Android and Mac?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The best way is to use AndroidFileSync — a free macOS app that lets you transfer files between Android and Mac over USB or WiFi. Just plug in a USB cable or scan a QR code to connect wirelessly. Then drag and drop files between your Mac and Android phone, just like using Finder. No cloud, no Google account, no app needed on your phone."
+          "text": "Use Quick Share in AndroidFileSync to send and receive files on the same Wi-Fi network. Connect over USB or wireless ADB if you want to browse Android storage and drag files or folders between AndroidFileSync and Finder."
         }
       },
       {
@@ -155,7 +164,7 @@
         "name": "How to transfer photos from Android to Mac without cloud?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Install AndroidFileSync on your Mac, connect your Android phone via USB cable, and browse to DCIM or Pictures folder. Select your photos and drag them to a folder on your Mac. All transfers happen directly over USB — nothing goes through the cloud. You can also connect wirelessly over WiFi."
+          "text": "Turn on Receive Files in AndroidFileSync, select your photos on Android, then choose your Mac in Quick Share. You can also connect over USB, browse DCIM or Pictures, and drag photos into Finder. Both methods transfer files locally."
         }
       },
       {
@@ -163,7 +172,7 @@
         "name": "How to send files from Mac to Android phone?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Use AndroidFileSync to send files from your Mac to your Android phone. Connect via USB or WiFi, navigate to the folder on your phone where you want the files, then drag and drop from Finder into AndroidFileSync. You can also use copy and paste. Files transfer directly — no size limits, no cloud uploads."
+          "text": "Add files in AndroidFileSync’s Quick Share view and choose a nearby Android receiver on the same Wi-Fi network. To upload to a specific folder over USB or wireless ADB, open that folder in the file browser and drag in files from Finder."
         }
       },
       {
@@ -171,7 +180,7 @@
         "name": "Can I access Android files on Mac without installing anything on my phone?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes! AndroidFileSync uses ADB (Android Debug Bridge) which is built into every Android phone. You only need to enable USB Debugging in Developer Options — a one-time 30-second setup. No app needs to be installed on your phone."
+          "text": "Yes. Enable USB Debugging or Wireless Debugging to browse Android storage through the phone’s built-in ADB support. You can also share files directly from Android’s share menu using Quick Share."
         }
       }
     ]
@@ -186,7 +195,7 @@
     "itemListElement": [
       { "@type": "ListItem", "position": 1, "name": "Home", "item": "https://santosh7017.github.io/AndroidFileSync/" },
       { "@type": "ListItem", "position": 2, "name": "Features", "item": "https://santosh7017.github.io/AndroidFileSync/#features" },
-      { "@type": "ListItem", "position": 3, "name": "Download", "item": "https://santosh7017.github.io/AndroidFileSync/#install" }
+      { "@type": "ListItem", "position": 3, "name": "Download", "item": "https://github.com/Santosh7017/AndroidFileSync/releases/latest" }
     ]
   }
   </script>
@@ -216,7 +225,6 @@
       --trust-bg: rgba(255, 255, 255, 0.5);
       --faq-hover: rgba(0, 0, 0, 0.02);
       --cta-glow: rgba(31, 136, 61, 0.03);
-      --how-num-bg: rgba(9, 105, 218, 0.08);
       
       --r-sm: 8px; --r-md: 12px; --r-lg: 16px; --r-xl: 24px;
     }
@@ -246,7 +254,6 @@
       --trust-bg: rgba(22, 27, 34, 0.5);
       --faq-hover: rgba(255, 255, 255, 0.02);
       --cta-glow: rgba(35, 134, 54, 0.04);
-      --how-num-bg: rgba(88, 166, 255, 0.15);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -475,7 +482,6 @@
 
     .how-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
     .how-card { background: var(--bg2); border: 1px solid var(--border-sub); border-radius: var(--r-lg); padding: 32px 24px; text-align: center; position: relative; }
-    .how-card-num { display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 50%; background: var(--how-num-bg); color: var(--blue); font-weight: 800; font-size: 18px; margin-bottom: 16px; }
     .how-card h3 { font-size: 16px; font-weight: 700; color: var(--text); margin-bottom: 8px; }
     .how-card p { font-size: 14px; color: var(--muted); line-height: 1.6; }
     .faq-section { max-width: 800px; }
@@ -571,14 +577,6 @@
     
     [data-theme="dark"] .showcase-tab.active {
       box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-    }
-    
-    .tab-num {
-      font-size: 11px;
-      font-weight: 700;
-      color: var(--blue);
-      margin-top: 2px;
-      font-family: monospace;
     }
     
     .tab-content h4 {
@@ -750,7 +748,7 @@
 <section class="hero">
   <div class="hero-badge"><span class="hero-badge-dot"></span> Free &amp; Open Source — No cloud, no account needed</div>
   <h1>Manage Your Android <span class="hl">Like Finder</span></h1>
-  <p class="hero-subtitle">The best free way to transfer files between Android and Mac. Connect over USB or WiFi — fast, private, and open source. No cloud, no account needed.</p>
+  <p class="hero-subtitle">Send files between Android and Mac with Quick Share, now in AndroidFileSync v2.4.0. Connect over USB or wireless ADB to browse storage and manage apps.</p>
   <div class="hero-stats">
     <div class="hero-stat"><div class="hero-stat-value" id="stars-count">—</div><div class="hero-stat-label">GitHub Stars</div></div>
     <div class="hero-stat-divider"></div>
@@ -778,56 +776,55 @@
       <h2>Desktop-class UI.<br><span class="hl">Built for macOS.</span></h2>
     </div>
     <div class="showcase-header-right">
-      <p>AndroidFileSync delivers a native macOS interface tailored for fast browsing and secure direct transfers. No heavy Electron wrappers or unnecessary lag—just direct integration over ADB.</p>
+      <p>Send and receive files in the Quick Share view, or use the file browser to browse Android storage and drag items to and from Finder.</p>
     </div>
   </div>
   
   <div class="showcase-container">
     <div class="showcase-nav">
-      <button class="showcase-tab active" data-screenshot="2026-05-19_00-21-26.png">
-        <span class="tab-num">01</span>
+      <button class="showcase-tab active" data-screenshot="quick-share.png" data-alt="Quick Share screen with Receive Files, Nearby Receivers, and QR Send" aria-pressed="true" aria-controls="showcase-img">
+        <div class="tab-content">
+          <h4>Quick Share</h4>
+          <p>Send and receive files over local Wi-Fi without a cable or Developer Options.</p>
+        </div>
+      </button>
+      <button class="showcase-tab" data-screenshot="file-browser.png" data-alt="File browser for a USB-connected Android phone with Quick Share in the sidebar" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
           <h4>File Browser</h4>
           <p>Browse internal storage and external SD cards in a sidebar-equipped view.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="2026-05-19_00-22-37.png">
-        <span class="tab-num">02</span>
+      <button class="showcase-tab" data-screenshot="2026-05-19_00-22-37.png" data-alt="AndroidFileSync App Manager" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
           <h4>App Manager</h4>
           <p>Install APKs, uninstall user apps, or disable bloatware in bulk.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="2026-05-19_00-24-41.png">
-        <span class="tab-num">03</span>
+      <button class="showcase-tab" data-screenshot="2026-05-19_00-24-41.png" data-alt="Wireless ADB connection dialog" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
-          <h4>Wireless Connection</h4>
+          <h4>Wireless ADB</h4>
           <p>Pair wirelessly in seconds with QR code scanning or auto-discovery.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="Pair with QR code.png">
-        <span class="tab-num">04</span>
+      <button class="showcase-tab" data-screenshot="Pair%20with%20QR%20code.png" data-alt="QR code for pairing a device over wireless ADB" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
-          <h4>QR Code Pairing</h4>
-          <p>Scan a QR code from your phone to pair wirelessly — no manual IP or port needed.</p>
+          <h4>ADB QR Pairing</h4>
+          <p>Scan the Mac app's QR code from Android's Wireless Debugging settings.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="MultiDevice Connectivity.png">
-        <span class="tab-num">05</span>
+      <button class="showcase-tab" data-screenshot="MultiDevice%20Connectivity.png" data-alt="Device selector showing multiple connected Android devices" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
           <h4>Multi Device Connectivity</h4>
           <p> Connect and manage multiple Android devices simultaneously, each with its own dedicated connection.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="2026-05-26_14-06-42.png">
-        <span class="tab-num">06</span>
+      <button class="showcase-tab" data-screenshot="2026-05-26_14-06-42.png" data-alt="AndroidFileSync file browser context menu" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
           <h4>Quick Right click actions</h4>
           <p>Perform common actions like uninstall or delete directly from the context menu.</p>
         </div>
       </button>
-      <button class="showcase-tab" data-screenshot="2026-05-19_00-23-59.png">
-        <span class="tab-num">07</span>
+      <button class="showcase-tab" data-screenshot="2026-05-19_00-23-59.png" data-alt="AndroidFileSync Trash view" aria-pressed="false" aria-controls="showcase-img">
         <div class="tab-content">
           <h4>Trash Box</h4>
           <p>Delete files permanently or restore them.</p>
@@ -840,7 +837,7 @@
       <div class="showcase-glow"></div>
       <div class="showcase-window">
         <div class="window-body">
-          <img id="showcase-img" src="2026-05-19_00-21-26.png" alt="AndroidFileSync Screenshot" />
+          <img id="showcase-img" src="quick-share.png" width="2208" height="1310" alt="Quick Share screen with Receive Files, Nearby Receivers, and QR Send" loading="lazy" />
         </div>
       </div>
     </div>
@@ -875,7 +872,7 @@
         </svg>
       </div>
       <h3>Drag &amp; Drop</h3>
-      <p>Drag files from your Mac straight to your phone. The most natural way to transfer files — just like between Finder windows.</p>
+      <p>Drag files and folders from Finder into the AndroidFileSync file browser to upload them. Drag items back into Finder to download them.</p>
     </div>
 
     <div class="feature-card">
@@ -888,8 +885,8 @@
           <path d="M7.5 15a6 6 0 0 1 9 0"></path>
         </svg>
       </div>
-      <h3>USB &amp; WiFi</h3>
-      <p>Connect with a USB cable for maximum speed, or go wireless over your home network. Instant QR code scan and auto-discovery.</p>
+      <h3>Quick Share, USB &amp; Wi-Fi</h3>
+      <p>Send or receive files with Quick Share over local Wi-Fi. Connect over USB or wireless ADB for file browsing and app management.</p>
     </div>
 
     <div class="feature-card">
@@ -1008,23 +1005,20 @@
     </button>
   </div>
 </section>
-</section>
 
 <section class="section" id="how">
   <div class="section-header">
-    <span class="section-label">How It Works</span>
-    <h2 class="section-title">Set Up in Under 2 Minutes</h2>
-    <p class="section-desc">Get connected and start transferring files faster than any other Android file manager for Mac.</p>
+    <h2 class="section-title">How to Use Quick Share</h2>
   </div>
   <div class="how-grid">
-    <div class="how-card"><div class="how-card-num">1</div><h3>Enable Developer Options</h3><p>Tap Build Number 7 times in Settings → About Phone. One-time setup, takes 30 seconds.</p></div>
-    <div class="how-card"><div class="how-card-num">2</div><h3>Turn On USB Debugging</h3><p>Enable USB Debugging in Developer Options. Plug in your cable or connect wirelessly with Android 11+.</p></div>
-    <div class="how-card"><div class="how-card-num">3</div><h3>Launch &amp; Connect</h3><p>Open AndroidFileSync — your device appears automatically. For WiFi, scan the QR code or use auto-discovery.</p></div>
-    <div class="how-card"><div class="how-card-num">4</div><h3>Start Managing</h3><p>Browse files, drag &amp; drop, manage apps, preview media. Everything works exactly like you expect on a Mac.</p></div>
+    <div class="how-card"><h3>Open Quick Share</h3><p>Put both devices on the same Wi-Fi network. On your Mac, open <strong>Wireless → Quick Share</strong> and allow Local Network access if prompted.</p></div>
+    <div class="how-card"><h3>Receive on Mac</h3><p>Turn on <strong>Receive Files</strong>. Share a file via Quick Share on Android, select the receiver name shown in the Mac app, and accept the transfer on your Mac.</p></div>
+    <div class="how-card"><h3>Send to Android</h3><p>Add files on your Mac and select your phone under <strong>Nearby Receivers</strong>. Open Quick Share receiving on your phone so it can be discovered.</p></div>
   </div>
   <div style="text-align:center; margin-top:40px;">
-    <p style="color:var(--muted); font-size:14px; margin-bottom:16px;">Install in seconds with Homebrew:</p>
-    <code style="background:var(--bg2); border:1px solid var(--border); border-radius:var(--r-sm); padding:12px 24px; font-size:14px; color:var(--green); display:inline-block;">brew tap santosh7017/androidfilesync && brew trust santosh7017/androidfilesync && brew install --cask androidfilesync</code>
+    <a class="btn btn-secondary" href="https://github.com/Santosh7017/AndroidFileSync#quick-share">Quick Share setup and troubleshooting</a>
+    <a class="btn btn-secondary" href="https://github.com/Santosh7017/AndroidFileSync#how-to-connect">USB and wireless ADB setup</a>
+    <p style="margin-top:16px;"><a href="https://github.com/Santosh7017/AndroidFileSync#install-via-homebrew-recommended" style="color:var(--blue);">Install with Homebrew</a></p>
   </div>
 </section>
 
@@ -1034,9 +1028,10 @@
     <h2 class="section-title">Frequently Asked Questions</h2>
   </div>
   <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Is AndroidFileSync really free? <span class="faq-arrow">▼</span></button><div class="faq-a">Yes, 100% free and open source. No trials, no premium version, no in-app purchases. Licensed under GPL 3.0 — you can inspect every line of code on GitHub.</div></div>
-  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Do I need to install anything on my phone? <span class="faq-arrow">▼</span></button><div class="faq-a">No. AndroidFileSync uses ADB (Android Debug Bridge), which is built into Android. You just need to enable Developer Options and USB Debugging — a one-time 30-second setup.</div></div>
-  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Does this work over WiFi? <span class="faq-arrow">▼</span></button><div class="faq-a">Yes! Android 11+ supports Wireless Debugging. Pair in seconds by scanning a QR code or let auto-discovery find your phone on the network. Both your Mac and phone need to be on the same WiFi network.</div></div>
-  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Is my data safe? Does anything go to the cloud? <span class="faq-arrow">▼</span></button><div class="faq-a">Your data never leaves your local network. AndroidFileSync communicates directly with your phone over USB or WiFi — no cloud servers, no accounts, no telemetry. Your files stay between your Mac and your phone, period.</div></div>
+  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Do I need to install anything on my phone? <span class="faq-arrow">▼</span></button><div class="faq-a">No companion app is needed. Quick Share uses Android’s built-in sharing feature without Developer Options. For USB and wireless ADB file browsing, enable Developer Options and the appropriate debugging setting.</div></div>
+  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Does AndroidFileSync work over Wi-Fi? <span class="faq-arrow">▼</span></button><div class="faq-a">Yes. Use Quick Share to send and receive files on your local Wi-Fi network. On Android 11 or later, you can also pair over wireless ADB to browse storage and manage apps. Both devices need to be on the same Wi-Fi network.</div></div>
+  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Does Quick Share support folders? <span class="faq-arrow">▼</span></button><div class="faq-a">Quick Share supports individual files and batches of files. Use the file browser over USB or wireless ADB to transfer folders.</div></div>
+  <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Is my data safe? Does anything go to the cloud? <span class="faq-arrow">▼</span></button><div class="faq-a">File transfers go directly between your devices over USB or local Wi-Fi. Transfers do not use cloud storage, and the app does not require an account or send telemetry.</div></div>
   <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">Can I transfer files between multiple Android devices? <span class="faq-arrow">▼</span></button><div class="faq-a">Yes! The multi-device selector lets you switch between USB and wireless devices with one click. Connect multiple phones and switch seamlessly.</div></div>
   <div class="faq-item"><button class="faq-q" onclick="this.parentElement.classList.toggle('open')">What macOS versions are supported? <span class="faq-arrow">▼</span></button><div class="faq-a">macOS 13 (Ventura) and later. Both Apple Silicon (M1/M2/M3/M4) and Intel Macs are fully supported.</div></div>
 </section>
@@ -1054,7 +1049,7 @@
   <div class="footer-inner">
     <div class="footer-brand">
       <h3><img src="og-image.png" alt="AndroidFileSync Logo" width="24" height="24" style="vertical-align:middle;border-radius:5px;margin-right:6px;" />AndroidFileSync</h3>
-      <p>Free, open-source macOS app for Android file management. USB &amp; WiFi. No cloud. No account. Just works.</p>
+      <p>Free, open-source Android file transfer and management for Mac. Works with Quick Share, USB, and wireless ADB.</p>
     </div>
     <div class="footer-links">
       <div class="footer-col"><h4>Product</h4><a href="#features">Features</a><a href="#how">How It Works</a><a href="#faq">FAQ</a><a href="https://github.com/Santosh7017/AndroidFileSync/releases/latest">Download</a></div>
@@ -1178,7 +1173,8 @@ function initThemeToggle() {
       ];
       
       const newIsDark = document.documentElement.getAttribute('data-theme') === 'dark';
-      const color = newIsDark ? darkColors[index] : colors[index];
+      const palette = newIsDark ? darkColors : colors;
+      const color = palette[index % palette.length];
       if (glow) {
         glow.style.background = `radial-gradient(circle, ${color} 0%, transparent 60%)`;
       }
@@ -1191,7 +1187,7 @@ function initShowcase() {
   const img = document.getElementById('showcase-img');
   const glow = document.querySelector('.showcase-glow');
   const windowTitle = document.querySelector('.window-title');
-  if (!tabs || !img) return;
+  if (!tabs.length || !img) return;
   
   const colors = [
     'rgba(9, 105, 218, 0.08)',
@@ -1210,8 +1206,12 @@ function initShowcase() {
   
   tabs.forEach((tab, index) => {
     tab.addEventListener('click', () => {
-      tabs.forEach(t => t.classList.remove('active'));
+      tabs.forEach(t => {
+        t.classList.remove('active');
+        t.setAttribute('aria-pressed', 'false');
+      });
       tab.classList.add('active');
+      tab.setAttribute('aria-pressed', 'true');
       
       if (windowTitle) {
         const titleText = tab.querySelector('h4').textContent;
@@ -1221,10 +1221,12 @@ function initShowcase() {
       img.style.opacity = '0';
       setTimeout(() => {
         img.src = tab.getAttribute('data-screenshot');
+        img.alt = tab.getAttribute('data-alt');
         img.style.opacity = '1';
         
         const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
-        const color = isDark ? darkColors[index] : colors[index];
+        const palette = isDark ? darkColors : colors;
+        const color = palette[index % palette.length];
         if (glow) {
           glow.style.background = `radial-gradient(circle, ${color} 0%, transparent 60%)`;
         }

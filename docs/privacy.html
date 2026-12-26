@@ -4,12 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Privacy Policy — AndroidFileSync</title>
-  <meta name="description" content="AndroidFileSync privacy policy — we collect zero personal data. This free macOS Android file manager runs entirely locally. No cloud, no accounts, no telemetry." />
+  <meta name="description" content="Learn how AndroidFileSync handles local file transfers, optional diagnostics, and GitHub update checks." />
   <meta name="robots" content="index, follow" />
   <link rel="canonical" href="https://santosh7017.github.io/AndroidFileSync/privacy.html" />
   <link rel="icon" type="image/png" href="og-image.png" />
   <meta property="og:title" content="Privacy Policy — AndroidFileSync" />
-  <meta property="og:description" content="AndroidFileSync collects zero personal data. Fully local, no cloud, no telemetry." />
+  <meta property="og:description" content="AndroidFileSync transfers files locally and keeps optional diagnostics on your Mac." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://santosh7017.github.io/AndroidFileSync/privacy.html" />
   <style>
@@ -40,31 +40,32 @@
     <a href="index.html" class="back-link">← Back to AndroidFileSync</a>
     <div class="badge">Legal</div>
     <h1>Privacy Policy</h1>
-    <p class="meta">Effective date: May 15, 2025 &nbsp;·&nbsp; Last updated: May 15, 2025</p>
+    <p class="meta">Effective date: May 15, 2025 &nbsp;·&nbsp; Last updated: December 26, 2026</p>
     <div class="highlight">
-      <div class="highlight-title">AndroidFileSync collects zero personal data.</div>
-      <div class="highlight-desc">This app runs entirely on your Mac and communicates only with your own Android device. No data is ever sent to any server, cloud service, or third party.</div>
+      <div class="highlight-title">File transfers stay between your devices.</div>
+      <div class="highlight-desc">AndroidFileSync transfers files directly over USB or local Wi-Fi. The app does not require an account or send telemetry.</div>
     </div>
     <h2>1. What AndroidFileSync Does</h2>
-    <p>AndroidFileSync is a free, open-source macOS application that allows you to browse, transfer, and manage files and apps on your Android device over USB or WiFi using the Android Debug Bridge (ADB) protocol. It is a <strong>local utility tool</strong> — all operations happen directly between your Mac and your phone.</p>
+    <p>AndroidFileSync is a free, open-source macOS app. It uses Android Debug Bridge (ADB) for file browsing, transfers, and app management over USB or Wi-Fi. It also uses Quick Share to send and receive files over local Wi-Fi.</p>
     <h2>2. Data We Collect</h2>
-    <p><strong>None. Zero.</strong> AndroidFileSync does not collect, store, transmit, or share any personal information. There is no analytics SDK, no crash reporter, no telemetry. Specifically:</p>
+    <p>The developer does not receive personal information from routine app use. AndroidFileSync has no analytics or automatic crash reporting.</p>
     <ul>
       <li>No account or sign-in is required</li>
       <li>No analytics or telemetry is embedded in the app</li>
       <li>No crash reports are sent anywhere</li>
       <li>No usage data is tracked</li>
-      <li>No files or file metadata ever leave your local network</li>
+      <li>The app sends transferred files and their metadata directly to the receiving device, without a cloud relay</li>
     </ul>
     <h2>3. Local Storage</h2>
-    <p>The app stores minimal preferences locally on your Mac using standard macOS mechanisms (UserDefaults / plist files). This includes sidebar shortcuts and last-used settings. This data never leaves your device.</p>
+    <p>The app stores preferences locally on your Mac. These include sidebar shortcuts, Quick Share settings, and the location you choose for received files.</p>
     <p>A local Trash folder is maintained on your Android device at <code>/sdcard/.AndroidFileSyncTrash/</code> to support soft deletes and restore. This is entirely under your control.</p>
-    <h2>4. ADB and Device Communication</h2>
-    <p>All communication happens directly over USB or your local WiFi network using ADB. No data passes through any intermediate server. ADB tools are bundled inside the app — nothing is downloaded from the internet at runtime.</p>
+    <p>If you enable diagnostic logging, the app writes logs locally on your Mac. Quick Share diagnostics redact device names, network addresses, file paths, and credentials. ADB logs may include device details. You can review the logs in Finder and decide whether to share them with a bug report.</p>
+    <h2>4. Device Communication</h2>
+    <p>ADB communicates directly with Android over USB or local Wi-Fi. When Quick Share receiving is enabled, the app advertises its receiver name to nearby devices on the same network. Incoming Quick Share transfers require confirmation on your Mac.</p>
     <h2>5. Third-Party Services</h2>
-    <p>AndroidFileSync uses no third-party SDKs, analytics libraries, advertising networks, or cloud services. It is a fully self-contained native macOS application.</p>
+    <p>AndroidFileSync checks GitHub for updates. If you choose to report an issue, the app opens GitHub in your browser. The app does not attach diagnostic logs automatically.</p>
     <h2>6. Children's Privacy</h2>
-    <p>This app does not collect data from anyone, including children under 13. It is a local utility tool with no network services of any kind.</p>
+    <p>The developer does not knowingly collect personal information from children under 13.</p>
     <h2>7. Open Source Verification</h2>
     <p>AndroidFileSync is fully open source. You can inspect every line of code at <a href="https://github.com/Santosh7017/AndroidFileSync" target="_blank">github.com/Santosh7017/AndroidFileSync</a> to verify these claims yourself.</p>
     <h2>8. Changes to This Policy</h2>
